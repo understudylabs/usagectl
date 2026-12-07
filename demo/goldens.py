@@ -30,6 +30,7 @@ COMMANDS = (
     ("session.txt", "usagectl session --days 1"),
     ("blocks.txt", "usagectl blocks --days 1"),
     ("causes.txt", "usagectl causes"),
+    ("cache.txt", "usagectl cache --period total --by harness"),
     ("compare.txt", "usagectl compare"),
     ("monthly.txt", "usagectl monthly"),
     ("prs.txt", "usagectl prs"),

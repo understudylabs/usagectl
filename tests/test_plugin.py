@@ -187,9 +187,9 @@ class CommandsParseTest(unittest.TestCase):
             except SystemExit:
                 self.fail("%s: usagectl %s does not parse" % (os.path.basename(path), args))
             subcommands.add(ns.command)
-        self.assertLessEqual(set(cli.PERIODS) | {"causes", "compare", "prs", "statusline"}, subcommands)
+        self.assertLessEqual(set(cli.PERIODS) | {"causes", "cache", "compare", "prs", "statusline"}, subcommands)
         flat = " ".join(a for _, a in found)
-        for needed in ("causes --json", "daily --json --days", "compare --json", "prs --json"):
+        for needed in ("causes --json", "daily --json --days", "cache --json", "compare --json", "prs --json"):
             self.assertIn(needed, flat)
         for gone in ("why", "--fix", "--explain"):
             self.assertNotIn(gone, flat.split())
@@ -200,7 +200,7 @@ class CommandsParseTest(unittest.TestCase):
             for rule in frontmatter(path).get("allowed-tools", []):
                 m = re.match(r"Bash\((?:.* )?usagectl(?:@[\w.]+)? (\w+)", rule)
                 if m:
-                    self.assertIn(m.group(1), cli.PERIODS + ("causes", "compare", "prs", "statusline"), rule)
+                    self.assertIn(m.group(1), cli.PERIODS + ("causes", "cache", "compare", "prs", "statusline"), rule)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 """Command line: python3 -m usagectl <report> [options].
 
 Reports: daily, weekly, monthly, session, blocks (tokens and $ per period),
-causes (where the $ comes from), compare (two windows side by side), prs
-(cost per pull request), plus statusline for Claude Code and otel (take in
-OpenTelemetry usage).
+causes (where the $ comes from), cache (prompt-cache statistics), compare (two
+windows side by side), prs (cost per pull request), plus statusline for Claude
+Code and otel (take in OpenTelemetry usage).
 
 Local only: reads trace files on this machine, no network, no telemetry. The one
 exception is opt-in: `usagectl otel serve` listens for OTLP on 127.0.0.1 (otel_server.py).
@@ -194,6 +194,28 @@ def build_parser():
                                    "uncached input.")
     by_arg(c, "what each cause is split by; default: origin")
     compact_arg(c)
+    ca = sub.add_parser("cache", parents=[common],
+                        help="prompt-cache statistics: hit rate, tokens and $ read and written, $ saved, "
+                             "writes by cause (default: last 7 days, per day)",
+                        description="Prompt caching per period: hit rate, uncached input, cache read and cache "
+                                    "write tokens and $, $ saved by cache reads, net of the write premium, "
+                                    "cache read tokens per write token, cache writes by cause and context size "
+                                    "per call. Providers that report only cached vs uncached input (OpenAI and "
+                                    "others) show - where a metric does not apply.")
+    layout(ca).add_argument("--period", choices=tuple(reports.CACHE_PERIODS), default="day",
+                            help="one row per day, week, month or session, or one for the whole window "
+                                 "(total; with --by, one row per key) (default day)")
+    by_arg(ca, "harness, model, origin or project; default: none")
+    layout(ca).add_argument("--order", choices=("asc", "desc"), default=None,
+                            help="asc: oldest (sessions: cheapest) first, desc: the reverse "
+                                 "(default asc; sessions: desc)")
+    layout(ca).add_argument("--all", action="store_true",
+                            help="with --period session, list every session (default: the %d most expensive)"
+                                 % reports.SESSION_TOP)
+    compact_arg(ca)
+    layout(ca).add_argument("--wide", action="store_true",
+                            help="more columns: 5 min and 1 h writes, read share of input $, write premium, "
+                                 "context avg, p50 and p90 per call, rebuilds and busts")
     cmp_ = sub.add_parser("compare", parents=[common],
                           help="$ before vs after, per breakdown row (default: last 7 days vs the 7 before)",
                           description="The after window is the report window (--since/--until/--days, or "
@@ -312,6 +334,7 @@ def quick_help():
         "  session     most expensive sessions (default: last 7 days, top %d)" % reports.SESSION_TOP,
         "  blocks      5-hour usage-limit windows per harness",
         "  causes      where the $ comes from (starts, idle rebuilds, re-reads, output)",
+        "  cache       prompt-cache hit rate, tokens, $ and $ saved, per day or session",
         "  compare     before vs after, biggest move first",
         "  prs         cost per pull request, build vs coordination (--stats over time)",
         "  statusline  one-line cache advisor for Claude Code's status line",
@@ -513,6 +536,8 @@ def _windows(args, now):
     cmd = args.command
     if cmd == "prs" and args.stats:
         cmd = "prs-" + args.period
+    if cmd == "cache":
+        cmd = {"week": "weekly", "month": "monthly"}.get(args.period, cmd)
     if cmd != "compare":
         return [window(args, cmd, now)]
     if args.after:
@@ -530,6 +555,8 @@ def _windows(args, now):
                          % (before_first, n, after_first))
     return [(b0, b1), (a0, a1)]
 
+
+SCHEMAS = {"cache": "usagectl.cache/1"}
 
 NO_TRACES = ("No coding-agent traces under %s. Looked for the data folders of: %s.\n"
              "`usagectl --help` lists their paths. Use --dir PATH.\n")
@@ -556,8 +583,9 @@ def _run(args, parser, now, out, err, env, now_pinned=False):
     try:
         wins = _windows(args, now)
         by = _by_dims(args, {"causes": ("origin",), "compare": ("cause",)}.get(cmd, ()))
-        if cmd == "prs" and "cause" in by:
-            raise ValueError("prs --by takes harness, model, origin or project (a call's $ spans several causes)")
+        if cmd in ("prs", "cache") and "cause" in by:
+            raise ValueError("%s --by takes harness, model, origin or project (%s)" % (
+                cmd, "a call's $ spans several causes" if cmd == "prs" else "cache writes by cause are always shown"))
     except ValueError as e:
         parser.error(str(e))
     origins = attribution.Origins(home, orca_db=args.orca_db)
@@ -595,7 +623,7 @@ def _run(args, parser, now, out, err, env, now_pinned=False):
         msg = "No model calls between %s and %s" % (traces.local_day(lo.since), traces.local_day(scopes[-1].b.loaded.until - 1))
         if args.project:
             msg += " in project %s" % ",".join(args.project)
-        return _emit(args, out, msg, {"schema": "usagectl.%s/2" % cmd, "version": __version__,
+        return _emit(args, out, msg, {"schema": SCHEMAS.get(cmd, "usagectl.%s/2" % cmd), "version": __version__,
                                       "window": reports.window_json(lo.since, scopes[-1].b.loaded.until),
                                       "unit": reports.UNIT, "total_usd": 0.0, "empty": True, "message": msg,
                                       "quality": reports.quality_json(lo.quality)})
@@ -618,6 +646,16 @@ def _run(args, parser, now, out, err, env, now_pinned=False):
         return _emit(args, out, reports.period_text(sc, cmd, by, style, rows, binfo, compact=args.compact, now=now,
                                                     show_all=getattr(args, "all", False), order=args.order,
                                                     chart=not getattr(args, "no_chart", False), verbose=verbose))
+    if cmd == "cache":
+        period = reports.CACHE_PERIODS[args.period]
+        order = args.order or ("desc" if period == "session" else "asc")
+        rows, total = reports.cache_data(sc, period, by, order)
+        if args.csv:
+            return _emit(args, out, reports.cache_csv(sc, period, by, rows))
+        if args.json:
+            return _emit(args, out, doc=reports.cache_json(sc, period, by, rows, total, order))
+        return _emit(args, out, reports.cache_text(sc, period, by, style, rows, total, compact=args.compact,
+                                                   wide=args.wide, show_all=args.all, order=order, verbose=verbose))
     if cmd == "causes":
         if args.csv:
             return _emit(args, out, reports.causes_csv(sc, by))
