@@ -45,6 +45,7 @@ uvx usagectl daily
 - 💬 **[Sessions](#-session)**: your 20 most expensive chats, named by project, bot or automation.
 - ⏳ **[5-hour blocks](#-blocks)**: the windows Claude's usage limits count, with the time left in the current one.
 - 🔍 **[Causes](#-causes)**: where the $ comes from. Every dollar lands in exactly one cause: session starts, a cache rebuilt after idle, context re-read, output...
+- 💾 **[Prompt cache](#-cache)**: hit rate, cache reads and writes in tokens and $, what cache reads saved net of the write premium, writes by cause, per day, harness or model.
 - 🆚 **[Compare](#-compare)**: before vs after a change, biggest move first, plus dollars per active hour.
 - 🔀 **[Cost per pull request](#-prs)**: build vs coordination for each PR, and the median and p90 cost per PR week by week.
 - 🧭 **[Origins](#origins)**: your terminal vs Orca bots, workers and automations, Conductor, OpenHands, Claude Code subagents and workflows, Codex exec.
@@ -241,6 +242,26 @@ usagectl causes
 
 - `--by harness|model|project` splits each cause another way (default: origin).
 - `--by cause` on any other report gives each cause its own row, with the same names.
+
+### 💾 cache
+
+Is prompt caching working? Per row: the cache hit rate, uncached input, cache read and cache
+write tokens and dollars, what the cache reads saved against the uncached input price, net
+of the write premium (it can be negative), cache read tokens per write token, and below the
+table the cache writes by [cause](#how-causes-are-computed).
+
+```sh
+usagectl cache --period total --by harness
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/cache-dark.svg">
+  <img src="assets/screens/cache-light.svg" alt="usagectl cache output" width="980">
+</picture>
+
+- `--period day|week|month|session|total` (default `day`); `--by harness|model|origin|project` adds rows, as in the other reports. The token and dollar totals are the same as `daily`'s.
+- `--wide` adds the 5 min / 1 h write split, the read share of input $, the write premium, context tokens per call (average, p50, p90), rebuilds and busts. `--json` and `--csv` carry every metric.
+- Providers that report only cached vs uncached input (OpenAI, Gemini and others) show `-` for cache writes and what depends on them, never a 0.
 
 ### 🆚 compare
 
@@ -476,17 +497,19 @@ usagectl daily --csv --days 3 --by harness > usage.csv
 | `--harness LIST`, `--project LIST` | all | only these harnesses or projects, comma separated |
 | `--json`, `--csv` | all | versioned JSON or CSV instead of a table |
 | `--dir PATH` | all | read the traces under PATH instead of your home folder |
-| `--by DIM` | periods, `causes`, `compare`, `prs` | split by `harness`, `model`, `origin`, `project` or `cause` (not `prs`); one or two, e.g. `--by harness,model` |
-| `--order asc\|desc` | periods, `prs` | row order: oldest (or cheapest, for `session` and `prs`) first, or the reverse |
-| `--compact` | periods, `causes`, `compare`, `prs` | fewer columns and no bars, for narrow terminals |
+| `--by DIM` | periods, `causes`, `cache`, `compare`, `prs` | split by `harness`, `model`, `origin`, `project` or `cause` (not `prs` or `cache`); one or two, e.g. `--by harness,model` |
+| `--order asc\|desc` | periods, `cache`, `prs` | row order: oldest (or cheapest, for `session` and `prs`) first, or the reverse |
+| `--compact` | periods, `causes`, `cache`, `compare`, `prs` | fewer columns and no bars, for narrow terminals |
 | `--no-chart` | `daily` | no line chart of $ per day above the table (shown on a terminal, 3 days or more) |
 | `--no-color` | all | no colours (also off with `NO_COLOR` set, or when the output is not a terminal) |
 | `-v`, `--verbose` | all | show full data-quality diagnostics in the footer (files read, missing fields, notes) |
 | `--no-cache` | all | bypass the local parse cache (also `USAGECTL_NO_CACHE=1`) |
-| `--all` | `session` | every session, not only the 20 most expensive |
+| `--all` | `session`, `cache` | every session, not only the 20 most expensive |
 | `--after DATE`, `--before DATE` | `compare` | first day of each window |
 | `--limit N` | `prs` | PRs to show (default 20) |
-| `--stats`, `--period week\|month` | `prs` | one row per week or month instead of one per PR |
+| `--stats` | `prs` | one row per week or month instead of one per PR (`--period week\|month`) |
+| `--period P` | `prs`, `cache` | `prs --stats`: `week` or `month`; `cache`: `day`, `week`, `month`, `session` or `total` |
+| `--wide` | `cache` | more columns: 5 min / 1 h writes, read share of input $, write premium, context per call, rebuilds, busts |
 
 "Periods" are `daily`, `weekly`, `monthly`, `session` and `blocks`. `statusline` and `otel`
 take only their own flags; `usagectl <command> --help` lists them.
@@ -669,7 +692,7 @@ flowchart TB
   DP --> LC["Tag the origin, then apply the cause rules per trace file<br/>(start, growth, idle rebuild, bust)"]
   LC --> BR["Slices: each call's four token classes, each with its cause and $"]
   BR --> D["daily · weekly · monthly · session · blocks"]
-  BR --> W["causes · compare"]
+  BR --> W["causes · cache · compare"]
   BR --> P["prs"]
 ```
 

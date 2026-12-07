@@ -6,11 +6,13 @@ description: >-
   CLI, Antigravity, Amp, Copilot CLI, Droid, Codebuff, Cline, Hermes Agent,
   Goose, OpenClaw, Kilo Code, Kimi CLI, Qwen Code, Grok Build, ZCode, DeepSeek
   Harness, Roo Code, OpenHands, Zed): usage per day, week, month, session or
-  5-hour block, cost per pull request, and the causes of spend (cache rebuilt
-  after idle, context re-read, session starts, output). Use when the user asks
-  why they hit their usage limit, where their tokens or money went, what a pull
-  request cost, how cost changed over time or on a given day, what changed
-  between two weeks, or why the cache went cold.
+  5-hour block, cost per pull request, the causes of spend (cache rebuilt
+  after idle, context re-read, session starts, output) and prompt-cache
+  statistics (hit rate, cache reads and writes, what caching saved). Use when
+  the user asks why they hit their usage limit, where their tokens or money
+  went, what a pull request cost, how cost changed over time or on a given day,
+  what changed between two weeks, why the cache went cold, or how well prompt
+  caching works.
 allowed-tools:
   - Bash(command -v usagectl)
   - Bash(command -v uvx)
@@ -20,6 +22,7 @@ allowed-tools:
   - Bash(usagectl session *)
   - Bash(usagectl blocks *)
   - Bash(usagectl causes *)
+  - Bash(usagectl cache *)
   - Bash(usagectl compare *)
   - Bash(usagectl prs *)
   - Bash(usagectl statusline --print-config)
@@ -60,6 +63,7 @@ Below, `usagectl` means the command you found.
 | What changed since last week? Did my change help? | `usagectl compare --json` (or `--after YYYY-MM-DD` for the day the user changed something) |
 | What did each pull request cost? | `usagectl prs --json` (add `--by origin` for who spent it) |
 | Is the cost per PR going up? Median or p90 per PR | `usagectl prs --stats --json` (per week; `--period month` for months; a PR counts in the week it merged, from the local git clone, else its last call: `fallback_prs`). History only goes back as far as local logs: Claude Code deletes them after 30 days unless `cleanupPeriodDays` is raised |
+| What is my cache hit rate? How much does prompt caching save? | `usagectl cache --json --period total --by harness` (`--period day` for a row per day; `saved_usd`, `write_premium_usd`, `net_saved_usd`; `null` = does not apply to that provider) |
 | Why is the cache cold? What does a cold cache cost? | `usagectl causes --json`, then look at `idle_rebuild` and offer the status line (section 4) |
 
 - Reports cover the last 7 days (weekly 4 weeks, monthly 3 months, prs 30 days,

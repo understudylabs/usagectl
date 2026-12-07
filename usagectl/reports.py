@@ -378,6 +378,37 @@ def _session_info(scope):
     return info
 
 
+def _short_sid(sid, peers):
+    if not sid:
+        return ""
+    if len(sid) <= 6:
+        return sid
+    # Use the leading 6 chars when they are unique among peers (UUIDs),
+    # otherwise the trailing 6 chars (handles prefixed ids like sess-000123).
+    if len(set(p[:6] for p in peers)) == len(peers):
+        return sid[:6]
+    return sid[-6:]
+
+
+def session_labels(rows, info):
+    """{session key: 'Dec 04 name'}, a duplicate (date, name) told apart by a
+    short session-id suffix."""
+    base = {}
+    peers = {}
+    for key, agg, _ in rows:
+        b = base[key] = "%s %s" % (time.strftime("%b %d", time.localtime(agg.last)), clean(info[key][2]))
+        peers.setdefault(b, []).append(clean(key[1]).strip())
+    out = {}
+    for key, _, _ in rows:
+        b = base[key]
+        if len(peers[b]) > 1:
+            short = _short_sid(clean(key[1]).strip(), peers[b])
+            out[key] = "%s (%s)" % (b, short) if short else b
+        else:
+            out[key] = b
+    return out
+
+
 def period_data(scope, period, by=(), order="asc", now=None):
     blockmap = binfo = None
     if period == "blocks":
@@ -457,33 +488,10 @@ def period_text(scope, period, by, style, rows, binfo, compact=False, now=None, 
         else:
             rows, rest = rows[:SESSION_TOP], rows[SESSION_TOP:]
     trows = []
-    # Disambiguate duplicate (date, name) session labels with a short session-id suffix.
-    session_ids = {}
-    if period == "session":
-        for key, agg, _ in rows:
-            base = "%s %s" % (time.strftime("%b %d", time.localtime(agg.last)), clean(info[key][2]))
-            session_ids.setdefault(base, []).append(clean(key[1]).strip())
-
-    def _short_sid(sid, peers):
-        if not sid:
-            return ""
-        if len(sid) <= 6:
-            return sid
-        # Use the leading 6 chars when they are unique among peers (UUIDs),
-        # otherwise the trailing 6 chars (handles prefixed ids like sess-000123).
-        if len(set(p[:6] for p in peers)) == len(peers):
-            return sid[:6]
-        return sid[-6:]
-
+    slabels = session_labels(rows, info) if period == "session" else None
     for key, agg, children in rows:
         if period == "session":
-            base = "%s %s" % (time.strftime("%b %d", time.localtime(agg.last)), clean(info[key][2]))
-            peers = session_ids.get(base) or []
-            if len(peers) > 1:
-                short = _short_sid(clean(key[1]).strip(), peers)
-                label = "%s (%s)" % (base, short) if short else base
-            else:
-                label = base
+            label = slabels[key]
             trailing = harness_short(key[0])
         elif period == "blocks":
             label = _block_label(key, binfo, now)
@@ -1145,3 +1153,258 @@ def pr_sort(rows, order):
     if order == "asc":
         return sorted(rows, key=lambda r: (round(r.total, 9), pr_label(r.key)))
     return rows
+
+
+# ------------------------------------------------------------------ cache
+
+CACHE_PERIODS = {"day": "daily", "week": "weekly", "month": "monthly", "session": "session", "total": "total"}
+CACHE_CAUSES = (("session_start", "Session and subagent starts"), ("idle_rebuild", "Cache rebuilt after idle"),
+                ("cache_bust", "Cache lost mid-session"), ("context_growth", "New context written to cache"),
+                ("unattributed", "Not classified"))
+NA = "-"     # a metric that does not apply (or has nothing to divide by)
+
+
+def cache_data(scope, period, by=(), order="asc"):
+    """([(period key, CacheAgg, [(by key, CacheAgg)])], total CacheAgg).
+    Period 'total' gives one row, the whole window, with its --by rows."""
+    rows, total = usage.cache_group(scope, period, by)
+    if period == "total":
+        rows = [("total", total, rows[0][2] if rows else [])]
+    elif order == "desc":
+        rows.reverse()
+    return rows, total
+
+
+def _r(x, nd=6):
+    return None if x is None else round(x, nd)
+
+
+def cache_json_row(a):
+    """One CacheAgg as JSON: counts the traces state, $ of the priced calls,
+    None where a metric does not apply."""
+    n, avg, p50, p90 = a.context()
+    w = a.has_writes
+    usd = a._usd
+    return {
+        "calls": a.calls, "unpriced_calls": a.unpriced_calls,
+        "hit_rate": _r(a.hit_rate),
+        "input_tokens": a.input, "cache_read_tokens": a.cache_read,
+        "cache_write_tokens": a.cache_write if w else None,
+        "cache_write_5m_tokens": a.cw_5m if a.anthropic_calls else None,
+        "cache_write_1h_tokens": a.cw_1h if a.anthropic_calls else None,
+        "cache_write_ttl_unknown_tokens": a.cw_other if a.other_write_calls else None,
+        "output_tokens": a.output,
+        "input_usd": _r(usd(a.input_usd)), "cache_read_usd": _r(usd(a.read_usd)),
+        "cache_write_usd": _r(usd(a.write_usd)) if w else None,
+        "output_usd": _r(usd(a.output_usd)), "usd": _r(usd(a.usd)),
+        "read_share_of_input_usd": _r(a.read_share),
+        "saved_usd": _r(a.saved_usd), "write_premium_usd": _r(a.premium_usd), "net_saved_usd": _r(a.net_usd),
+        "reuse_ratio": _r(a.reuse, 4),
+        "context_tokens": {"calls": n, "avg": None if avg is None else int(round(avg)), "p50": p50, "p90": p90},
+        "cache_writes_by_cause": dict(
+            (cid, {"tokens": e[0], "usd": _r(usd(e[1])), "writes": e[2]})
+            for cid, e in ((cid, a.causes[cid]) for cid, _ in CACHE_CAUSES)) if w else None,
+        "harnesses": [clean(h) for h in a.harness_list()],
+        "models": [clean(m) for m in a.model_list()],
+    }
+
+
+CACHE_NOTES = {
+    "hit_rate": "cache read tokens / (uncached input + cache read + cache write tokens)",
+    "read_share_of_input_usd": "cache read $ / (uncached input $ + cache read $ + cache write $)",
+    "saved_usd": "the cache reads at the uncached input price, minus what they cost",
+    "write_premium_usd": "cache write $, minus the same tokens at the uncached input price",
+    "net_saved_usd": "saved_usd minus write_premium_usd; negative when writes cost more than reads gave back",
+    "reuse_ratio": "cache read tokens per cache write token, over calls whose provider reports cache writes",
+    "context_tokens": "uncached input + cache read + cache write per call; sources that log session totals "
+                      "only are left out",
+    "null": "the metric does not apply (a provider that reports no cache writes, nothing to divide by, or "
+            "every call unpriced)",
+    "cache_write_5m_tokens": "Anthropic writes at the 5-minute rate (traces without the 5 min / 1 h split "
+                             "count here, as they are billed)",
+    "cache_write_ttl_unknown_tokens": "cache writes of other providers, whose traces do not say the cache lifetime",
+}
+
+
+def cache_json(scope, period, by, rows, total, order):
+    info = _session_info(scope) if period == "session" else None
+    out_rows = []
+    for key, agg, children in rows:
+        if period == "total":
+            # One row per --by key (none without --by: the totals say it all).
+            out_rows.extend(dict(_by_json(scope, by, k), **cache_json_row(a)) for k, a in children)
+            continue
+        r = _period_fields(scope, period, key, agg, None, info)
+        r.update(cache_json_row(agg))
+        if by:
+            r["breakdown"] = [dict(_by_json(scope, by, k), **cache_json_row(a)) for k, a in children]
+        out_rows.append(r)
+    out = _meta(scope, "usagectl.cache/1", {"period": CACHE_PERIOD_NAMES[period], "by": list(by), "order": order})
+    out["rows"] = out_rows
+    out["totals"] = cache_json_row(total)
+    out["notes"] = CACHE_NOTES
+    out.update(_tail(scope))
+    return out
+
+
+CACHE_PERIOD_NAMES = dict((v, k) for k, v in CACHE_PERIODS.items())
+
+
+CACHE_CSV = ("calls", "unpriced_calls", "hit_rate", "input_tokens", "cache_read_tokens", "cache_write_tokens",
+             "cache_write_5m_tokens", "cache_write_1h_tokens", "cache_write_ttl_unknown_tokens", "output_tokens",
+             "input_usd", "cache_read_usd", "cache_write_usd", "output_usd", "usd", "read_share_of_input_usd",
+             "saved_usd", "write_premium_usd", "net_saved_usd", "reuse_ratio")
+
+
+def _cache_csv_cells(a):
+    j = cache_json_row(a)
+    ctx = j["context_tokens"]
+    causes = j["cache_writes_by_cause"]
+    out = ["" if j[k] is None else j[k] for k in CACHE_CSV]
+    out += ["" if ctx[k] is None else ctx[k] for k in ("avg", "p50", "p90")]
+    for cid, _ in CACHE_CAUSES:
+        e = causes[cid] if causes else None
+        out += ["" if e is None or e[k] is None else e[k] for k in ("tokens", "usd", "writes")]
+    return out
+
+
+def cache_csv(scope, period, by, rows):
+    info = _session_info(scope) if period == "session" else None
+    head = ([] if period == "total" else list(PERIOD_COLUMNS[period])) + list(by) + list(CACHE_CSV)
+    head += ["context_avg_tokens", "context_p50_tokens", "context_p90_tokens"]
+    for cid, _ in CACHE_CAUSES:
+        head += ["%s_write_tokens" % cid, "%s_write_usd" % cid, "%s_writes" % cid]
+    out = []
+    for key, agg, children in rows:
+        f = [] if period == "total" else list(_period_fields(scope, period, key, agg, None, info).values())
+        if by:
+            for k, a in children:
+                out.append(f + [clean(x) for x in k] + _cache_csv_cells(a))
+        else:
+            out.append(f + _cache_csv_cells(agg))
+    return to_csv(head, out)
+
+
+def _ratio_pct(x):
+    return NA if x is None else "%.1f%%" % (100 * x)
+
+
+def _reuse(x):
+    if x is None:
+        return NA
+    return "%.1fx" % x if x < 100 else "{:,}x".format(int(round(x)))
+
+
+def _cache_money(a, x):
+    """$ cell: '-' when the metric does not apply, 'n/a' when every call is unpriced."""
+    if not a.priced:
+        return "n/a" if a.calls else NA
+    return NA if x is None else money(x)
+
+
+# (header, cell function, drop level, --wide only). Tokens drop first on a
+# narrow terminal; hit rate and $ stay.
+CACHE_COLS = (
+    ("Hit %", lambda a: _ratio_pct(a.hit_rate), T.KEEP, False),
+    ("Input", lambda a: tok(a.input), T.DETAIL, False),
+    ("Cache r", lambda a: tok(a.cache_read), T.DETAIL, False),
+    ("Cache w", lambda a: tok(a.cache_write) if a.has_writes else NA, T.DETAIL, False),
+    ("W 5m", lambda a: tok(a.cw_5m) if a.anthropic_calls else NA, T.DETAIL, True),
+    ("W 1h", lambda a: tok(a.cw_1h) if a.anthropic_calls else NA, T.DETAIL, True),
+    ("Input $", lambda a: _cache_money(a, a.input_usd), T.KEEP, False),
+    ("Read $", lambda a: _cache_money(a, a.read_usd), T.KEEP, False),
+    ("Write $", lambda a: _cache_money(a, a.write_usd if a.has_writes else None), T.KEEP, False),
+    ("Read share", lambda a: _ratio_pct(a.read_share), T.DETAIL, True),
+    ("Saved $", lambda a: _cache_money(a, a.saved_usd), T.KEEP, False),
+    ("Premium $", lambda a: _cache_money(a, a.premium_usd), T.DETAIL, True),
+    ("Net $", lambda a: _cache_money(a, a.net_usd), T.KEEP, False),
+    ("Reuse", lambda a: _reuse(a.reuse), T.DETAIL, False),
+    ("Ctx avg", lambda a: NA if a.context()[1] is None else tok(a.context()[1]), T.DETAIL, True),
+    ("Ctx p50", lambda a: NA if a.context()[2] is None else tok(a.context()[2]), T.DETAIL, True),
+    ("Ctx p90", lambda a: NA if a.context()[3] is None else tok(a.context()[3]), T.DETAIL, True),
+    ("Rebuilds", lambda a: "{:,}".format(a.causes["idle_rebuild"][2]) if a.has_writes else NA, T.DETAIL, True),
+    ("Busts", lambda a: "{:,}".format(a.causes["cache_bust"][2]) if a.has_writes else NA, T.DETAIL, True),
+)
+
+
+def _cause_table(total, style):
+    """Cache writes of the whole window by cause: tokens, $, writes, share of write $."""
+    if not total.has_writes or not total.cache_write:
+        return []
+    cols = [T.Col("Cache writes by cause", "left", shrink=T.LABEL, min_width=20), T.Col("Tokens"), T.Col("$"),
+            T.Col("Writes"), T.Col("Share"), T.Col("", "left", drop=T.BARS)]
+    shown = [(label, total.causes[cid]) for cid, label in CACHE_CAUSES if total.causes[cid][0]]
+    top = max([e[1] for _, e in shown] + [0.0])
+    rows = []
+    for label, (n, usd, writes) in shown:
+        share = usd / total.write_usd if total.priced and total.write_usd else None
+        rows.append(T.Row([label, tok(n), _cache_money(total, usd), "{:,}".format(writes), _ratio_pct(share),
+                           T.bar(usd / top if top else 0, style)]))
+    rows.append(T.Row(["Total", tok(total.cache_write), _cache_money(total, total.write_usd),
+                       "{:,}".format(sum(e[2] for _, e in shown)), "100.0%" if total.priced and total.write_usd else NA,
+                       ""], "total"))
+    return T.render(style, cols, rows)
+
+
+CACHE_HEAD = {"daily": "Date", "weekly": "Week of", "monthly": "Month", "session": "Session"}
+
+
+def cache_text(scope, period, by, style, rows, total, compact=False, wide=False, show_all=False, order="asc",
+               verbose=False):
+    b = scope.b
+    w = style.width
+    harnesses = sorted(set(c.harness for c in scope.calls))
+    span = shown_span(period, rows, b.loaded.since, b.loaded.until) if period != "total" \
+        else (b.loaded.since, b.loaded.until)
+    unit = {"daily": "per day", "weekly": "per week", "monthly": "per month", "session": "per session",
+            "total": "whole window"}[period]
+    right = "%s · %s · %s · %s" % (span_label(*span), unit, plural(len(harnesses), "harness", "harnesses"), tz_name())
+    lines = [title_line("usagectl cache", right, w)]
+    spec = [c for c in CACHE_COLS if wide or not c[3]]
+    if period == "total":
+        head = " + ".join(d.capitalize() for d in by) if by else "Window"
+    else:
+        head = CACHE_HEAD[period]
+    cols = [T.Col(head, "left", shrink=T.LABEL, min_width=12)]
+    cols += [T.Col(h, drop=(T.OPTIONAL if wide_only else drop)) for h, _, drop, wide_only in spec]
+
+    def cells(label, a):
+        return [label] + [f(a) for _, f, _, _ in spec]
+
+    rest = []
+    if period == "session" and not show_all and len(rows) > SESSION_TOP:
+        if order == "asc":
+            rows, rest = rows[-SESSION_TOP:], rows[:-SESSION_TOP]
+        else:
+            rows, rest = rows[:SESSION_TOP], rows[SESSION_TOP:]
+    trows = []
+    if period == "total":
+        for k, a in rows[0][2] if rows else []:
+            trows.append(T.Row(cells(clean(scope.labels(by, k)), a)))
+    else:
+        slabels = session_labels(rows, _session_info(scope)) if period == "session" else None
+        for key, a, children in rows:
+            trows.append(T.Row(cells(slabels[key] if slabels else key, a)))
+            for k, ca in children:
+                trows.append(T.Row(cells(sub_label(clean(scope.labels(by, k)), style), ca), "sub"))
+    trows.append(T.Row(cells("Total", total), "total"))
+    lines.extend(T.render(style, cols, trows, compact=compact))
+    if rest:
+        lines.append(style.dim(fit("… %d more sessions · --all lists every session" % len(rest), w)))
+    if not compact:
+        causes = _cause_table(total, style)
+        if causes:
+            lines.append("")
+            lines.extend(causes)
+    notes = ("Hit % = cache read / (uncached input + cache read + cache write) tokens. Saved $ = cache reads at "
+             "the uncached input price, minus their cost; Net $ = Saved $ minus the write premium (write $ "
+             "over the same tokens at the input price). Reuse = cache read tokens per cache write token. "
+             "- = not reported by the provider, or nothing to divide by.")
+    notes += (" Ctx = context tokens per call (uncached input + cache read + cache write)." if wide else
+              " --wide: 5 min / 1 h writes, read share of input $, write premium, context tokens per call "
+              "(avg, p50, p90), rebuilds, busts.")
+    for part in _wrap(notes, w):
+        lines.append(style.dim(part))
+    for q in quality_lines(b, width=w, verbose=verbose):
+        lines.append(style.dim(q))
+    return "\n".join(lines)

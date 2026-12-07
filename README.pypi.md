@@ -12,6 +12,7 @@ uvx usagectl daily
 - 💬 **Sessions**: your 20 most expensive chats, named by project, bot or automation.
 - ⏳ **5-hour blocks**: the windows Claude's usage limits count, with the time left in the current one.
 - 🔍 **Causes**: where the $ comes from. Every dollar lands in exactly one cause: session starts, a cache rebuilt after idle, context re-read, output...
+- 💾 **Prompt cache**: hit rate, cache reads and writes in tokens and $, what cache reads saved net of the write premium, writes by cause, per day, harness or model.
 - 🆚 **Compare**: before vs after a change, biggest move first, plus dollars per active hour.
 - 🔀 **Cost per pull request**: build vs coordination for each PR, and the median and p90 cost per PR week by week.
 - 🧭 **Origins**: your terminal vs Orca bots, workers and automations, Conductor, OpenHands, Claude Code subagents and workflows, Codex exec.
@@ -364,6 +365,59 @@ Prices: list prices of 2026-12-06
 - `--by harness|model|project` splits each cause another way (default: origin).
 - `--by cause` on any other report gives each cause its own row, with the same names.
 
+### 💾 cache
+
+Is prompt caching working? Per row: the cache hit rate, uncached input, cache read and cache
+write tokens and dollars, what the cache reads saved against the uncached input price, net
+of the write premium (it can be negative), cache read tokens per write token, and below the
+table the cache writes by cause.
+
+```sh
+usagectl cache --period total --by harness
+```
+
+```text
+usagectl cache                                                         Nov 28 – Dec 4 · whole window · 4 harnesses · UTC
+┌─────────────┬───────┬───────┬─────────┬─────────┬─────────┬────────┬─────────┬──────────┬──────────┬───────┐
+│ Harness     │ Hit % │ Input │ Cache r │ Cache w │ Input $ │ Read $ │ Write $ │  Saved $ │    Net $ │ Reuse │
+├─────────────┼───────┼───────┼─────────┼─────────┼─────────┼────────┼─────────┼──────────┼──────────┼───────┤
+│ Claude Code │ 95.9% │  108k │    535M │   22.8M │    0.41 │ 104.64 │  168.83 │ 1,987.48 │ 1,903.54 │ 23.5x │
+├─────────────┼───────┼───────┼─────────┼─────────┼─────────┼────────┼─────────┼──────────┼──────────┼───────┤
+│ Codex       │ 87.7% │  498k │   3.56M │       - │    1.00 │   0.36 │       - │     6.76 │     6.76 │     - │
+├─────────────┼───────┼───────┼─────────┼─────────┼─────────┼────────┼─────────┼──────────┼──────────┼───────┤
+│ opencode    │ 87.7% │   857 │    730k │    102k │    0.00 │   0.07 │    0.25 │     1.39 │     1.34 │  7.2x │
+├─────────────┼───────┼───────┼─────────┼─────────┼─────────┼────────┼─────────┼──────────┼──────────┼───────┤
+│ pi          │ 86.2% │  4.4k │    519k │     79k │    0.01 │   0.05 │    0.20 │     0.99 │     0.95 │  6.6x │
+├─────────────┼───────┼───────┼─────────┼─────────┼─────────┼────────┼─────────┼──────────┼──────────┼───────┤
+│ Total       │ 95.8% │  611k │    540M │   22.9M │    1.42 │ 105.12 │  169.28 │ 1,996.62 │ 1,912.58 │ 23.4x │
+└─────────────┴───────┴───────┴─────────┴─────────┴─────────┴────────┴─────────┴──────────┴──────────┴───────┘
+
+┌──────────────────────────────┬────────┬────────┬────────┬────────┬────────────┐
+│ Cache writes by cause        │ Tokens │      $ │ Writes │  Share │            │
+├──────────────────────────────┼────────┼────────┼────────┼────────┼────────────┤
+│ Session and subagent starts  │  3.22M │  21.34 │     85 │  12.6% │ ███        │
+├──────────────────────────────┼────────┼────────┼────────┼────────┼────────────┤
+│ Cache rebuilt after idle     │  8.84M │  70.75 │     61 │  41.8% │ ██████████ │
+├──────────────────────────────┼────────┼────────┼────────┼────────┼────────────┤
+│ Cache lost mid-session       │  1.44M │   8.32 │     41 │   4.9% │ █▏         │
+├──────────────────────────────┼────────┼────────┼────────┼────────┼────────────┤
+│ New context written to cache │  9.35M │  68.67 │  4,799 │  40.6% │ █████████▊ │
+├──────────────────────────────┼────────┼────────┼────────┼────────┼────────────┤
+│ Not classified               │    79k │   0.20 │     20 │   0.1% │ ▏          │
+├──────────────────────────────┼────────┼────────┼────────┼────────┼────────────┤
+│ Total                        │  22.9M │ 169.28 │  5,006 │ 100.0% │            │
+└──────────────────────────────┴────────┴────────┴────────┴────────┴────────────┘
+Hit % = cache read / (uncached input + cache read + cache write) tokens. Saved $ = cache reads at the uncached input
+price, minus their cost; Net $ = Saved $ minus the write premium (write $ over the same tokens at the input price).
+Reuse = cache read tokens per cache write token. - = not reported by the provider, or nothing to divide by. --wide: 5
+min / 1 h writes, read share of input $, write premium, context tokens per call (avg, p50, p90), rebuilds, busts.
+Prices: list prices of 2026-12-06
+```
+
+- `--period day|week|month|session|total` (default `day`); `--by harness|model|origin|project` adds rows, as in the other reports. The token and dollar totals are the same as `daily`'s.
+- `--wide` adds the 5 min / 1 h write split, the read share of input $, the write premium, context tokens per call (average, p50, p90), rebuilds and busts. `--json` and `--csv` carry every metric.
+- Providers that report only cached vs uncached input (OpenAI, Gemini and others) show `-` for cache writes and what depends on them, never a 0.
+
 ### 🆚 compare
 
 Did my change help? The last 7 days against the 7 before, per cause by default, biggest
@@ -709,17 +763,19 @@ usagectl daily --csv --days 3 --by harness > usage.csv
 | `--harness LIST`, `--project LIST` | all | only these harnesses or projects, comma separated |
 | `--json`, `--csv` | all | versioned JSON or CSV instead of a table |
 | `--dir PATH` | all | read the traces under PATH instead of your home folder |
-| `--by DIM` | periods, `causes`, `compare`, `prs` | split by `harness`, `model`, `origin`, `project` or `cause` (not `prs`); one or two, e.g. `--by harness,model` |
-| `--order asc\|desc` | periods, `prs` | row order: oldest (or cheapest, for `session` and `prs`) first, or the reverse |
-| `--compact` | periods, `causes`, `compare`, `prs` | fewer columns and no bars, for narrow terminals |
+| `--by DIM` | periods, `causes`, `cache`, `compare`, `prs` | split by `harness`, `model`, `origin`, `project` or `cause` (not `prs` or `cache`); one or two, e.g. `--by harness,model` |
+| `--order asc\|desc` | periods, `cache`, `prs` | row order: oldest (or cheapest, for `session` and `prs`) first, or the reverse |
+| `--compact` | periods, `causes`, `cache`, `compare`, `prs` | fewer columns and no bars, for narrow terminals |
 | `--no-chart` | `daily` | no line chart of $ per day above the table (shown on a terminal, 3 days or more) |
 | `--no-color` | all | no colours (also off with `NO_COLOR` set, or when the output is not a terminal) |
 | `-v`, `--verbose` | all | show full data-quality diagnostics in the footer (files read, missing fields, notes) |
 | `--no-cache` | all | bypass the local parse cache (also `USAGECTL_NO_CACHE=1`) |
-| `--all` | `session` | every session, not only the 20 most expensive |
+| `--all` | `session`, `cache` | every session, not only the 20 most expensive |
 | `--after DATE`, `--before DATE` | `compare` | first day of each window |
 | `--limit N` | `prs` | PRs to show (default 20) |
-| `--stats`, `--period week\|month` | `prs` | one row per week or month instead of one per PR |
+| `--stats` | `prs` | one row per week or month instead of one per PR (`--period week\|month`) |
+| `--period P` | `prs`, `cache` | `prs --stats`: `week` or `month`; `cache`: `day`, `week`, `month`, `session` or `total` |
+| `--wide` | `cache` | more columns: 5 min / 1 h writes, read share of input $, write premium, context per call, rebuilds, busts |
 
 "Periods" are `daily`, `weekly`, `monthly`, `session` and `blocks`. `statusline` and `otel`
 take only their own flags; `usagectl <command> --help` lists them.

@@ -14,7 +14,9 @@ from synth import SECRET, WEEK, Home, build_sample, check_golden, pin_tz, render
 ALL_COMMANDS = (["causes"], ["causes", "--by", "harness,model"], ["causes", "--compact"],
                 ["daily"], ["daily", "--by", "origin"], ["daily", "--by", "model"], ["daily", "--by", "harness,cause"],
                 ["weekly"], ["monthly"], ["monthly", "--compact"], ["session"], ["session", "--by", "project"],
-                ["blocks"], ["prs"], ["prs", "--compact"], ["compare"], ["compare", "--by", "origin,project"])
+                ["blocks"], ["prs"], ["prs", "--compact"], ["compare"], ["compare", "--by", "origin,project"],
+                ["cache"], ["cache", "--by", "harness"], ["cache", "--wide"], ["cache", "--period", "session"],
+                ["cache", "--period", "total", "--by", "origin,project"])
 FORMATS = ([], ["--json"], ["--csv"])
 
 
