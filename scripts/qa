@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""QA a usagectl change on your own traces before it merges.
+
+Runs a branch build and the main build side by side with uvx (nothing is
+installed globally), on the traces of this machine, and shows what changed.
+
+  scripts/qa <PR number | branch | path> [usagectl args...]
+
+  scripts/qa 6                          smoke suite (daily, weekly, session, causes,
+                                        prs, plus any command the branch adds) on the
+                                        last 7 full days, branch vs main
+  scripts/qa 6 cache --days 7           one command: branch output, then a diff vs main
+  scripts/qa 6 --dir ~/snapshot         smoke suite with extra flags for every command
+  scripts/qa my-branch --base pypi      compare with the latest release on PyPI
+  scripts/qa . --base main              the working tree of this checkout vs main
+
+Options (anywhere on the line):
+  --base REF   what to compare with: main (default), pypi, a branch or a path
+  --out DIR    also save each output and diff there (outside this repository)
+
+The suite skips today, whose traces are still being written; a single command
+runs with the flags you give, so add --until with yesterday's date when a
+diff should not pick up calls made between the two runs.
+
+A PR number needs gh; without it, pass the branch name. Each side gets its own
+throwaway parse cache, so one build never reads what the other parsed. Exit
+code: 0 when every branch command ran, 1 when one crashed, 2 on a usage error.
+Standard library only.
+"""
+import datetime
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = "understudylabs/usagectl"
+GIT_URL = "https://github.com/%s" % REPO
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUITE = ("daily", "weekly", "session", "causes", "prs")
+NOT_IN_SUITE = ("statusline", "otel")     # read stdin / run a server
+PERIOD_FLAGS = ("--since", "--until", "--days")
+TIMEOUT = 1800
+
+
+class UsageError(Exception):
+    pass
+
+
+def _run(argv, env=None, timeout=TIMEOUT):
+    """(rc, stdout, stderr, seconds). rc 127 when the program is missing."""
+    t0 = time.time()
+    try:
+        p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout)
+    except FileNotFoundError as e:
+        return 127, "", str(e), 0.0
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out after %ds" % timeout, time.time() - t0
+    return (p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace"),
+            time.time() - t0)
+
+
+# ---------------------------------------------------------------- resolving refs
+
+class Side:
+    """One build of usagectl: where it comes from, and how to run it."""
+
+    def __init__(self, role, spec, label):
+        self.role, self.spec, self.label = role, spec, label
+        self.version = "?"
+        self.commands = []
+        self.env = None
+
+    def argv(self, args, refresh=False):
+        return ["uvx", "--quiet"] + (["--refresh"] if refresh else []) + ["--from", self.spec, "usagectl"] + list(args)
+
+
+def _ls_remote(ref):
+    rc, out, _, _ = _run(["git", "ls-remote", GIT_URL, "refs/heads/" + ref], timeout=60)
+    if rc == 0 and out.strip():
+        return out.split()[0]
+    return None
+
+
+def _is_checkout(path):
+    return os.path.isdir(path) and os.path.isfile(os.path.join(path, "pyproject.toml"))
+
+
+def resolve(target, role):
+    """A PR number, a branch, a path, or 'pypi' -> Side."""
+    if target == "pypi":
+        return Side(role, "usagectl", "PyPI (latest)")
+    if _is_checkout(target) or target.startswith((".", "/", "~")):
+        path = os.path.abspath(os.path.expanduser(target))
+        if not _is_checkout(path):
+            raise UsageError("%s is not a usagectl checkout (no pyproject.toml)" % target)
+        rc, sha, _, _ = _run(["git", "-C", path, "rev-parse", "--short", "HEAD"], timeout=30)
+        rc2, dirty, _, _ = _run(["git", "-C", path, "status", "--porcelain", "--untracked-files=no"], timeout=30)
+        label = "%s%s" % (path, " @ %s%s" % (sha.strip(), " + local changes" if dirty.strip() else "")
+                                 if rc == 0 else "")
+        return Side(role, path, label)
+    if target.isdigit():
+        if not shutil.which("gh"):
+            raise UsageError("gh is not installed, so PR #%s cannot be looked up: pass its branch name instead" % target)
+        rc, out, err, _ = _run(["gh", "pr", "view", target, "--repo", REPO, "--json",
+                                "headRefName,headRefOid,headRepository,headRepositoryOwner"], timeout=60)
+        if rc != 0:
+            raise UsageError("gh pr view %s failed: %s" % (target, err.strip() or out.strip()))
+        pr = json.loads(out)
+        url = "https://github.com/%s/%s" % (pr["headRepositoryOwner"]["login"], pr["headRepository"]["name"])
+        sha = pr["headRefOid"]
+        return Side(role, "git+%s@%s" % (url, sha), "PR #%s %s @ %s" % (target, pr["headRefName"], sha[:7]))
+    sha = _ls_remote(target)
+    if sha:
+        return Side(role, "git+%s@%s" % (GIT_URL, sha), "%s @ %s" % (target, sha[:7]))
+    return Side(role, "git+%s@%s" % (GIT_URL, target), target)   # a tag or a commit
+
+
+# ---------------------------------------------------------------- reading output
+
+COMMAND_LINE = re.compile(r"^ {4}([a-z][\w-]*)(?:\s|$)")
+
+
+def help_commands(text):
+    """Subcommand names from `usagectl --help` (the indented block under <command>)."""
+    names, inside = [], False
+    for line in text.splitlines():
+        if line.strip() == "<command>":
+            inside = True
+            continue
+        if inside:
+            if not line.strip():
+                break
+            m = COMMAND_LINE.match(line)
+            if m:
+                names.append(m.group(1))
+    return names
+
+
+def totals(stdout):
+    """($, tokens) from a --json report; None where the report has no such total."""
+    try:
+        d = json.loads(stdout)
+    except ValueError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    t = d.get("totals") if isinstance(d.get("totals"), dict) else {}
+    usd = t.get("usd", d.get("total_usd"))
+    tokens = t.get("total_tokens")
+    if tokens is None and isinstance(d.get("rows"), list):
+        vals = [r.get("total_tokens") for r in d["rows"] if isinstance(r, dict)]
+        tokens = sum(vals) if vals and all(isinstance(v, int) for v in vals) else None
+    return (round(usd, 6) if isinstance(usd, (int, float)) else None, tokens)
+
+
+def comparable(stdout):
+    """The JSON minus fields that differ between any two builds (the version)."""
+    try:
+        d = json.loads(stdout)
+    except ValueError:
+        return stdout
+    if isinstance(d, dict):
+        d.pop("version", None)
+    return json.dumps(d, sort_keys=True, indent=1)
+
+
+def crashed(rc, stderr):
+    return rc != 0 or "Traceback (most recent call last)" in stderr
+
+
+def money(v):
+    return "-" if v is None else "${:,.2f}".format(v)
+
+
+def tokens_text(v):
+    return "-" if v is None else "{:,}".format(v)
+
+
+# ---------------------------------------------------------------- the runs
+
+def prepare(side, tmp):
+    """Build once (refreshing the cache), read its version and its commands."""
+    env = dict(os.environ)
+    if not env.get("UV_CACHE_DIR"):
+        rc, out, _, _ = _run(["uv", "cache", "dir"], timeout=60)
+        if rc == 0 and out.strip():
+            env["UV_CACHE_DIR"] = out.strip()   # keep uv's own cache when XDG_CACHE_HOME moves
+    env["XDG_CACHE_HOME"] = os.path.join(tmp, side.role + "-cache")
+    env["NO_COLOR"] = "1"
+    env.setdefault("COLUMNS", str(shutil.get_terminal_size((120, 40)).columns))
+    side.env = env
+    rc, out, err, secs = _run(side.argv(["--version"], refresh=True), env=env)
+    if rc != 0:
+        raise UsageError("cannot build %s (%s):\n%s" % (side.role, side.label, (err or out).strip()))
+    side.version = out.strip().replace("usagectl ", "")
+    rc, out, err, _ = _run(side.argv(["--help"]), env=env)
+    side.commands = help_commands(out)
+
+
+def run_side(side, args):
+    return _run(side.argv(args), env=side.env)
+
+
+def default_window(now=None):
+    """The last 7 full days (yesterday back): today's traces are still being written."""
+    today = datetime.date.fromtimestamp(time.time() if now is None else now)
+    return ["--since", str(today - datetime.timedelta(days=7)), "--until", str(today - datetime.timedelta(days=1))]
+
+
+def has_period(args):
+    return any(a == f or a.startswith(f + "=") for a in args for f in PERIOD_FLAGS)
+
+
+class Out:
+    """Optional --out folder: one file per output, never inside this repository."""
+
+    def __init__(self, path):
+        self.path = None
+        if path:
+            real = os.path.realpath(os.path.expanduser(path))
+            root = os.path.realpath(ROOT)
+            if real == root or real.startswith(root + os.sep):
+                raise UsageError("--out %s is inside the repository; trace output never goes there" % path)
+            os.makedirs(real, exist_ok=True)
+            self.path = real
+
+    def write(self, name, text):
+        if self.path:
+            with open(os.path.join(self.path, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+
+
+def header(branch, base, extra):
+    print("usagectl QA")
+    print("  branch  %s  (usagectl %s)" % (branch.label, branch.version))
+    print("  base    %s  (usagectl %s)" % (base.label, base.version))
+    if extra:
+        print("  flags   %s" % " ".join(extra))
+    print()
+
+
+def one_command(branch, base, args, out):
+    command = next((a for a in args if not a.startswith("-")), None)
+    rc, stdout, stderr, secs = run_side(branch, args)
+    print("── branch: usagectl %s  (exit %d, %.1fs)" % (" ".join(args), rc, secs))
+    sys.stdout.write(stdout)
+    if stderr.strip():
+        sys.stdout.write(stderr if stderr.endswith("\n") else stderr + "\n")
+    out.write("branch.txt", stdout + stderr)
+    print()
+    if command and base.commands and command not in base.commands:
+        print("── base (%s) has no `%s` command: nothing to diff against" % (base.label, command))
+        return 1 if crashed(rc, stderr) else 0
+    brc, bstdout, bstderr, bsecs = run_side(base, args)
+    out.write("base.txt", bstdout + bstderr)
+    diff = "".join(difflib.unified_diff(bstdout.splitlines(True), stdout.splitlines(True),
+                                        "base (%s)" % base.label, "branch (%s)" % branch.label))
+    out.write("diff.txt", diff)
+    if not diff:
+        print("── diff vs base (exit %d, %.1fs): identical output" % (brc, bsecs))
+    else:
+        print("── diff vs base (exit %d, %.1fs):" % (brc, bsecs))
+        sys.stdout.write(diff if diff.endswith("\n") else diff + "\n")
+    if bstderr.strip() and bstderr != stderr:
+        print("── base stderr:")
+        sys.stdout.write(bstderr if bstderr.endswith("\n") else bstderr + "\n")
+    return 1 if crashed(rc, stderr) else 0
+
+
+def suite(branch, base, extra, out):
+    period = [] if has_period(extra) else default_window()
+    new = [c for c in branch.commands if c not in base.commands and c not in NOT_IN_SUITE and c not in SUITE]
+    gone = [c for c in SUITE if base.commands and c not in branch.commands]
+    print("Smoke suite: %s  %s\n" % (" ".join(list(SUITE) + new), " ".join(period + extra)))
+    rows = []
+    for command in list(SUITE) + new:
+        if command in gone:
+            rows.append((command, "fail", "-", "-", "-", "-", "missing on the branch"))
+            continue
+        args = [command] + period + extra + ["--json"]
+        rc, stdout, stderr, secs = run_side(branch, args)
+        if rc == 2 and "--json" in stderr:           # a new command without --json
+            args = args[:-1]
+            rc, stdout, stderr, secs = run_side(branch, args)
+        out.write(command + ".branch.json", stdout + stderr)
+        bt = totals(stdout) if "--json" in args else None
+        note = ""
+        if command in new:
+            brc, bsecs, mt = None, None, None
+            status = "fail" if crashed(rc, stderr) else "new"
+        else:
+            brc, bstdout, bstderr, bsecs = run_side(base, args)
+            out.write(command + ".base.json", bstdout + bstderr)
+            mt = totals(bstdout)
+            diff = "".join(difflib.unified_diff(comparable(bstdout).splitlines(True),
+                                                comparable(stdout).splitlines(True), "base", "branch"))
+            out.write(command + ".diff", diff)
+            if crashed(rc, stderr):
+                status = "fail"
+            elif crashed(brc, bstderr):
+                status, note = "changed", "base failed (exit %d)" % brc
+            elif bt != mt:
+                status = "changed"
+                note = "totals differ"
+            else:
+                status = "pass"
+                note = "same output" if not diff else "same totals, rows differ"
+        if status == "fail":
+            last = (stderr.strip().splitlines() or ["exit %d" % rc])[-1]
+            note = (note + "; " if note else "") + last[:80]
+        rows.append((command, status,
+                     "%d / %.1fs" % (rc, secs),
+                     "-" if brc is None else "%d / %.1fs" % (brc, bsecs),
+                     "%s / %s" % (money(bt[0]) if bt else "-", money(mt[0]) if mt else "-"),
+                     "%s / %s" % (tokens_text(bt[1]) if bt else "-", tokens_text(mt[1]) if mt else "-"),
+                     note))
+        print("  %-8s %-7s %s" % (command, status, note))
+    print()
+    table = [("command", "status", "branch exit/time", "base exit/time", "$ branch / base",
+              "tokens branch / base", "note")] + rows
+    widths = [max(len(r[i]) for r in table) for i in range(6)]
+    lines = ["  ".join(r[i].ljust(widths[i]) for i in range(6)) + "  " + r[6] for r in table]
+    lines.insert(1, "  ".join("-" * w for w in widths))
+    text = "\n".join(line.rstrip() for line in lines) + "\n"
+    counts = {s: sum(1 for r in rows if r[1] == s) for s in ("pass", "changed", "new", "fail")}
+    text += "\n%d pass, %d changed, %d new, %d fail\n" % (counts["pass"], counts["changed"], counts["new"],
+                                                         counts["fail"])
+    sys.stdout.write(text)
+    out.write("summary.txt", text)
+    return 1 if counts["fail"] else 0
+
+
+def parse(argv):
+    """Pull --base/--out out of the line; the first other word is the target, the rest go to usagectl.
+    None when there is no target (or only -h)."""
+    base, out, rest = "main", None, []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--base", "--out"):
+            if i + 1 >= len(argv):
+                raise UsageError("%s needs a value" % a)
+            if a == "--base":
+                base = argv[i + 1]
+            else:
+                out = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--base="):
+            base = a.split("=", 1)[1]
+        elif a.startswith("--out="):
+            out = a.split("=", 1)[1]
+        else:
+            rest.append(a)
+        i += 1
+    if not rest or rest[0] in ("-h", "--help"):
+        return None
+    return rest[0], base, out, rest[1:]
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        parsed = parse(argv)
+        if parsed is None:
+            asked = argv[:1] in (["-h"], ["--help"])
+            (sys.stdout if asked else sys.stderr).write(__doc__.strip() + "\n")
+            return 0 if asked else 2
+        target, base_ref, out_dir, args = parsed
+        if not shutil.which("uvx"):
+            raise UsageError("uvx not found: install uv (https://docs.astral.sh/uv/)")
+        out = Out(out_dir)
+        branch, base = resolve(target, "branch"), resolve(base_ref, "base")
+        with tempfile.TemporaryDirectory(prefix="usagectl-qa-") as tmp:
+            prepare(branch, tmp)
+            prepare(base, tmp)
+            header(branch, base, args if args and args[0].startswith("-") else [])
+            if args and not args[0].startswith("-"):
+                return one_command(branch, base, args, out)
+            return suite(branch, base, args, out)
+    except UsageError as e:
+        sys.stderr.write("qa: %s\n" % e)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

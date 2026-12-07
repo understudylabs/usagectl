@@ -25,6 +25,8 @@ jobs:
         run: command -v zstd || (sudo apt-get update && sudo apt-get install -y zstd)
       - name: Install usagectl and its dependency
         run: python -m pip install .
+      - name: uv (for the scripts/qa test, which builds usagectl with uvx)
+        run: python -m pip install uv==0.13.3
       - name: Unit tests
         env:
           TZ: Europe/Paris
