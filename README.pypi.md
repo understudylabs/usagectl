@@ -1049,6 +1049,19 @@ python3 scripts/build_assets.py          # demo data, goldens, screenshots, badg
 python3 scripts/build_assets.py --all    # + logo and GIF (Docker, run with --network none)
 ```
 
+Before merging a change, QA it on your own traces:
+
+```sh
+scripts/qa <PR number>                   # smoke suite: the PR's build vs main, last 7 full days
+scripts/qa <PR number> daily --by model  # one command: the PR's output, then a diff vs main
+```
+
+`scripts/qa` runs both builds with `uvx` (nothing installed), each with its own parse cache,
+and prints exit code, run time and $ and token totals per command, then a pass / changed /
+new / fail table. It takes a branch or a local checkout instead of a PR number,
+`--base pypi` to compare with the released version, and `--out DIR` to keep the outputs
+(never inside the repository). It exits 1 when a command crashes on the branch.
+
 - `demo/make_demo.py` writes the synthetic home folder; `demo/golden/` holds the README
   commands' output on it, and `tests/test_demo.py` fails when they drift.
 - Screenshots are drawn from that output by `scripts/term_svg.py`; the GIF comes from
