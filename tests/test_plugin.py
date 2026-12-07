@@ -102,19 +102,36 @@ class ManifestTest(unittest.TestCase):
                 self.assertEqual(url.rstrip("."), repo.split("/")[4], path)
 
     def test_install_lines_pin_the_release(self):
-        """Every `git+https://` install line (and the skill's and the command's
-        pre-approved `uvx` rule) names this version's tag, never the moving
-        default branch."""
+        """The skill's and the command's `uvx usagectl@<version>` runs and pre-approved
+        rules name this package version, never an unpinned latest."""
         from usagectl import __version__
-        files = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, "README.pypi.md")]
-        files += glob.glob(os.path.join(plugin_dir(), "skills", "*", "SKILL.md"))
+        files = glob.glob(os.path.join(plugin_dir(), "skills", "*", "SKILL.md"))
         files += glob.glob(os.path.join(plugin_dir(), "commands", "*.md"))
         seen = 0
         for path in files:
-            for url in re.findall(r"git\+https://\S+", read(path)):
+            text = read(path)
+            self.assertNotRegex(text, r"uvx usagectl(?!@)", path)
+            for version in re.findall(r"uvx usagectl@(\S+?)[\s`)]", text):
                 seen += 1
-                self.assertRegex(url, r"@v%s(?![\w.])" % re.escape(__version__), path)
-        self.assertGreater(seen, 5)
+                self.assertEqual(version, __version__, path)
+        self.assertGreater(seen, 3)
+
+    def test_installs_come_from_pypi(self):
+        """No install line in the shipped or user-facing files points at a git URL."""
+        skip = {".git", "tests", "build", "dist", "node_modules", "__pycache__", ".venv", "venv"}
+        seen = 0
+        for top, dirs, names in os.walk(ROOT):
+            dirs[:] = [d for d in dirs if d not in skip and not d.endswith(".egg-info")]
+            for name in names:
+                path = os.path.join(top, name)
+                try:
+                    text = read(path)
+                except (UnicodeDecodeError, OSError):
+                    continue
+                seen += 1
+                self.assertNotIn("git+https://", text, path)
+                self.assertNotIn("git+ssh://", text, path)
+        self.assertGreater(seen, 10)
 
 
 class SkillTest(unittest.TestCase):
@@ -154,7 +171,7 @@ class CommandsParseTest(unittest.TestCase):
         found = []
         for path in files:
             for span in re.findall(r"`([^`\n]+)`", read(path)):
-                m = re.search(r"(?:^|\s)usagectl\s+(\w.*)$", span)
+                m = re.search(r"(?:^|\s)usagectl(?:@[\w.]+)?\s+(\w.*)$", span)
                 if m:
                     found.append((path, m.group(1)))
         return found
@@ -181,7 +198,7 @@ class CommandsParseTest(unittest.TestCase):
         for path in glob.glob(os.path.join(plugin_dir(), "skills", "*", "SKILL.md")) + \
                 glob.glob(os.path.join(plugin_dir(), "commands", "*.md")):
             for rule in frontmatter(path).get("allowed-tools", []):
-                m = re.match(r"Bash\((?:.* )?usagectl (\w+)", rule)
+                m = re.match(r"Bash\((?:.* )?usagectl(?:@[\w.]+)? (\w+)", rule)
                 if m:
                     self.assertIn(m.group(1), cli.PERIODS + ("causes", "compare", "prs", "statusline"), rule)
 

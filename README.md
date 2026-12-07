@@ -36,7 +36,7 @@
 </p>
 
 ```sh
-uvx --from git+https://github.com/understudylabs/usagectl@v0.1.0 usagectl daily
+uvx usagectl daily
 ```
 
 ## Features
@@ -57,17 +57,15 @@ uvx --from git+https://github.com/understudylabs/usagectl@v0.1.0 usagectl daily
 
 ## Install
 
-Python 3.9 or newer, on macOS or Linux. From GitHub:
-
-<!-- On PyPI later: uv tool install usagectl / pipx install usagectl / pip install usagectl / uvx usagectl daily (see TODOS.md). -->
+Python 3.9 or newer, on macOS or Linux. From [PyPI](https://pypi.org/project/usagectl/):
 
 ### CLI
 
 ```sh
-uv tool install git+https://github.com/understudylabs/usagectl@v0.1.0      # recommended
-pipx install git+https://github.com/understudylabs/usagectl@v0.1.0         # or pipx
-pip install git+https://github.com/understudylabs/usagectl@v0.1.0          # or pip, in a virtualenv
-uvx --from git+https://github.com/understudylabs/usagectl@v0.1.0 usagectl daily   # one-off, installs nothing
+uv tool install usagectl      # recommended
+pipx install usagectl         # or pipx
+pip install usagectl          # or pip, in a virtualenv
+uvx usagectl daily            # one-off, installs nothing
 ```
 
 `uv tool`, `pipx` and `pip` put `usagectl` on your PATH; the status line needs that.
