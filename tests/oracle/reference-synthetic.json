@@ -1,0 +1,134 @@
+{
+ "harnesses": {
+  "amp": {
+   "cache_read": 16500,
+   "cache_write": 500,
+   "input": 3510,
+   "output": 921,
+   "total": 21431,
+   "usd": 0.021495
+  },
+  "antigravity": {
+   "cache_read": 56900,
+   "cache_write": 30000,
+   "input": 2830,
+   "output": 772,
+   "total": 90617,
+   "usd": 0.178609
+  },
+  "cline": {
+   "cache_read": 14200,
+   "cache_write": 2700,
+   "input": 1765,
+   "output": 795,
+   "total": 19460,
+   "usd": 0.029068
+  },
+  "codebuff": {
+   "cache_read": 8100,
+   "cache_write": 700,
+   "input": 1650,
+   "output": 255,
+   "total": 10705,
+   "usd": 0.012032
+  },
+  "copilot": {
+   "cache_read": 2120,
+   "cache_write": 280,
+   "input": 700,
+   "output": 345,
+   "total": 3445,
+   "usd": 0.010055
+  },
+  "droid": {
+   "cache_read": 57000,
+   "cache_write": 4000,
+   "input": 2000,
+   "output": 390,
+   "total": 63540,
+   "usd": 0.044235
+  },
+  "dsh": {
+   "cache_read": 18000,
+   "cache_write": 64,
+   "input": 33200,
+   "output": 1440,
+   "total": 52704,
+   "usd": 0.016659
+  },
+  "gemini": {
+   "cache_read": 261500,
+   "cache_write": 0,
+   "input": 61307,
+   "output": 1590,
+   "total": 325337,
+   "usd": 0.353466
+  },
+  "goose": {
+   "cache_read": 0,
+   "cache_write": 0,
+   "input": 20900,
+   "output": 2050,
+   "total": 22950,
+   "usd": 0.092275
+  },
+  "grok": {
+   "cache_read": 29000,
+   "cache_write": 500,
+   "input": 6500,
+   "output": 1050,
+   "total": 37050,
+   "usd": 0.027725
+  },
+  "hermes": {
+   "cache_read": 40000,
+   "cache_write": 5000,
+   "input": 3800,
+   "output": 1020,
+   "total": 49820,
+   "usd": 0.05633
+  },
+  "kilo": {
+   "cache_read": 15500,
+   "cache_write": 900,
+   "input": 1585,
+   "output": 540,
+   "total": 18645,
+   "usd": 0.020002
+  },
+  "kimi": {
+   "cache_read": 29000,
+   "cache_write": 2000,
+   "input": 2400,
+   "output": 475,
+   "total": 33875,
+   "usd": 0.01108
+  },
+  "openclaw": {
+   "cache_read": 23500,
+   "cache_write": 1100,
+   "input": 1210,
+   "output": 515,
+   "total": 26325,
+   "usd": 0.021165
+  },
+  "qwen": {
+   "cache_read": 10000,
+   "cache_write": 0,
+   "input": 10700,
+   "output": 660,
+   "total": 21410,
+   "usd": 0.01338
+  },
+  "zcode": {
+   "cache_read": 43000,
+   "cache_write": 3000,
+   "input": 9200,
+   "output": 880,
+   "total": 56080,
+   "usd": 0.012836
+  }
+ },
+ "tool": "ccusage 20.1.2 (--offline --mode calculate)",
+ "tz": "Europe/Paris"
+}

@@ -1,0 +1,10 @@
+usagectl prs                                       Nov 28 – Dec 4 · Europe/Paris
+┌───────────┬──────┬─────────┬─────────┬──────────┬─────────────┬──────────────┐
+│ PR        │    $ │ build $ │ coord $ │ Sessions │ build/coord │ Harnesses    │
+├───────────┼──────┼─────────┼─────────┼──────────┼─────────────┼──────────────┤
+│ widget#42 │ 1.39 │    1.39 │    0.00 │        2 │ ██████████  │ Claude, Cod… │
+└───────────┴──────┴─────────┴─────────┴──────────┴─────────────┴──────────────┘
+Linked to a PR: $1.39 of $8.26
+Build: calls on the PR's branch. Coord: calls of a session that linked the PR
+from another branch (e.g. an orchestrator on main). No PR: $6.87.
+Prices: list prices of 2026-12-06 · 1 call unpriced (claude-mystery-9)

@@ -1,0 +1,3 @@
+19:17 release-bot ctx 228k · cache warm till 20:14 · big chat, re-read ≈$0.05/msg
+21:14 storefront  ctx 119k · cache warm till 22:12
+22:27 storefront  ctx 119k · cache cold · next msg rewrites ≈$0.95 · /compact or /clear first

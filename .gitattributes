@@ -1,0 +1,2 @@
+# GitHub language stats: demo/hero.tape is a VHS script, not VHDL.
+*.tape linguist-detectable=false

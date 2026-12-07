@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "usagectl"
+dynamic = ["version"]
+description = "Usage and cost reports for coding agents (per day, week, month, session, PR), and where the spend comes from."
+readme = {file = "README.pypi.md", content-type = "text/markdown"}
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
+authors = [{name = "Understudy Labs"}]
+requires-python = ">=3.9"
+dependencies = ["rich>=13.0"]
+keywords = ["claude-code", "codex", "coding-agents", "tokens", "usage", "cost", "llm", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development",
+    "Topic :: Utilities",
+]
+
+[project.urls]
+Homepage = "https://github.com/understudylabs/usagectl"
+Repository = "https://github.com/understudylabs/usagectl"
+Issues = "https://github.com/understudylabs/usagectl/issues"
+
+[project.scripts]
+usagectl = "usagectl.cli:main"
+
+[tool.setuptools]
+packages = ["usagectl", "usagectl.harnesses"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+usagectl = ["data/*.json"]
+
+[tool.setuptools.dynamic]
+version = {attr = "usagectl.__version__"}

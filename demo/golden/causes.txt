@@ -1,0 +1,39 @@
+usagectl causes                                                                       Nov 28 – Dec 4 · 4 harnesses · UTC
+$322.11 API-equivalent · 566M tokens · a proxy for plan quota (/usage)
+Claude Code $319.55 · Codex $1.71 · opencode $0.45 · pi $0.40
+
+┌──────────────────────────────────────────────────────────────────┬────────┬────────┬───────┬────────────┐
+│ Where the $ comes from                                           │ Tokens │      $ │ Share │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Context re-read per call                                         │   540M │ 105.12 │   33% │ ██████████ │
+│   Median 100k tokens per call · terminal 79% · orca/worker 10%   │        │        │       │            │
+│   terminal: storefront 83.38 · checkout-api 0.07                 │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Cache rebuilt after idle                                         │  8.84M │  70.75 │   22% │ ██████▊    │
+│   61 rebuilds after >1 h idle · orca/bot 92% · terminal 8%       │        │        │       │            │
+│   orca/bot: triage-bot 33.26 · release-bot 32.15                 │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ New context written to cache                                     │  9.35M │  68.67 │   21% │ ██████▌    │
+│   orca/worker 53% · terminal 26% · orca/bot 14% · conductor 4%   │        │        │       │            │
+│   orca/worker: storefront 36.42                                  │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Output and thinking                                              │  2.48M │  46.30 │   14% │ ████▍      │
+│   Effort medium 66%, high 34% · terminal 63% · orca/worker 19%   │        │        │       │            │
+│   terminal: storefront 29.11 · checkout-api 0.12                 │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Session and subagent starts                                      │  3.22M │  21.34 │    7% │ ██         │
+│   85 starts · orca/bot 41% · orca/automation 26% · terminal 14%  │        │        │       │            │
+│   orca/bot: release-bot 4.37 · triage-bot 4.37                   │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Cache lost mid-session                                           │  1.44M │   8.32 │    3% │ ▊          │
+│   41 busts (mostly compaction) · orca/worker 42% · conductor 39% │        │        │       │            │
+│   orca/worker: storefront 3.52                                   │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Uncached input                                                   │   690k │   1.61 │    1% │ ▏          │
+│   terminal 67% · orca/worker 29% · orca/bot 2%                   │        │        │       │            │
+│   terminal: storefront 1.09 · checkout-api 0.00                  │        │        │       │            │
+├──────────────────────────────────────────────────────────────────┼────────┼────────┼───────┼────────────┤
+│ Total                                                            │   566M │ 322.11 │  100% │            │
+└──────────────────────────────────────────────────────────────────┴────────┴────────┴───────┴────────────┘
+Each $ lands in exactly one cause · split by origin (--by) · --json
+Prices: list prices of 2026-12-06

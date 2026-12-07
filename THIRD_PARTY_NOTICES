@@ -1,0 +1,49 @@
+Third-party notices for usagectl
+================================
+
+usagectl includes code and data adapted from an MIT-licensed project, a
+usage-report CLI for coding agents. Its copyright notice and permission notice
+follow.
+
+Ported from its code:
+- usagectl/harnesses/antigravity.py: the Antigravity adapter, including the
+  model enum and display-name tables, the model-name normalization and the
+  merging of generations, steps and retries.
+
+Adapted from its reading rules for each agent's local logs:
+- usagectl/harnesses/amp.py, cline.py, codebuff.py, copilot.py, droid.py,
+  dsh.py, gemini.py, goose.py, grok.py, hermes.py, kilo.py (CLI database),
+  kimi.py, openclaw.py, opencode.py, qwen.py and zcode.py: which records count,
+  how token classes are derived and how copies are deduplicated.
+- usagectl/harnesses/claude_code.py, codex.py and pi.py, and
+  usagectl/traces.py: data-folder environment variables, deduplication of
+  streamed replies and of Claude Code calls made through opencode.
+- usagectl/usage.py: 5-hour usage-limit blocks.
+
+Data taken from it (usagectl/data/prices.json):
+- gpt-6.2-astra prices, from its offline price table;
+- claude-opus-4 and claude-sonnet-4 prices, from the models.dev snapshot it
+  bundles;
+- the 2026-04-21 switch date of the kimi-for-coding alias.
+
+MIT License
+
+Copyright (c) 2025 ryoppippi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

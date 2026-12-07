@@ -1,0 +1,61 @@
+"""Write README.pypi.md, the project description shown on PyPI, from README.md.
+
+PyPI cannot show the README's images: they are relative paths into this
+repository, and PyPI hosts no images. So the PyPI copy is text only:
+- each screenshot (<picture> of assets/screens/<name>-light.svg) becomes the
+  same command's output as a text block, from demo/golden/<name>.txt;
+- the logo, the badges, the section links and the hero GIF are left out;
+- mermaid diagrams are left out; GitHub alerts (> [!TIP]) become plain quotes;
+- links into the repository and links to headings become plain text, so no
+  link on PyPI points at a file it cannot serve.
+
+  python3 scripts/pypi_readme.py          rewrite README.pypi.md
+  python3 -m unittest tests.test_pypi_readme   fail when it drifts
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "README.pypi.md")
+SCREEN = re.compile(r"<picture>.*?assets/screens/([a-z-]+)-light\.svg.*?</picture>", re.S)
+CENTER = re.compile(r'<p align="center">\s*(.*?)\s*</p>\n*', re.S)
+LINK = re.compile(r"\[([^\]]+)\]\((?!https?://)([^)]*)\)")
+
+
+def _center(m):
+    body = m.group(1)
+    if "<b>" in body:                  # the tagline: keep it as bold text
+        text = re.sub(r"<br>\s*", " ", re.sub(r"</?b>", "", body))
+        return "**%s**\n\n" % " ".join(text.split())
+    return ""                          # logo, badges, section links, hero GIF
+
+
+def _screen(m):
+    with open(os.path.join(ROOT, "demo", "golden", m.group(1) + ".txt"), encoding="utf-8") as fh:
+        out = fh.read().rstrip("\n")
+    return "```text\n%s\n```" % out
+
+
+def build(readme):
+    text = CENTER.sub(_center, readme)
+    text = SCREEN.sub(_screen, text)
+    text = re.sub(r"```mermaid\n.*?```\n\n?", "", text, flags=re.S)
+    text = re.sub(r"^> \[!(\w+)\]$", lambda m: "> **%s**" % m.group(1).capitalize(), text, flags=re.M)
+    text = LINK.sub(lambda m: m.group(1), text)
+    return "# usagectl\n\n" + text.lstrip()
+
+
+def main():
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+        text = build(fh.read())
+    if "--check" in sys.argv:
+        with open(OUT, encoding="utf-8") as fh:
+            sys.exit(0 if fh.read() == text else "README.pypi.md is out of date: python3 scripts/pypi_readme.py")
+    with open(OUT, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print("wrote README.pypi.md")
+
+
+if __name__ == "__main__":
+    main()

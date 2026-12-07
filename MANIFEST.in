@@ -1,0 +1,13 @@
+# The sdist holds the package, its data, the license, the third-party notices and the two READMEs; nothing else
+# (no tests, demo, assets, scripts, plugin files or CI). setuptools adds pyproject.toml.
+include LICENSE THIRD_PARTY_NOTICES README.md README.pypi.md
+prune tests
+prune demo
+prune assets
+prune scripts
+prune skills
+prune commands
+prune .claude-plugin
+prune .github
+exclude TODOS.md SECURITY.md .gitattributes .gitignore
+global-exclude *.py[cod] __pycache__ .DS_Store

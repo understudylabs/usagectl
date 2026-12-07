@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Local secrets and databases, never committed
+.env*
+*.sqlite
+*.db

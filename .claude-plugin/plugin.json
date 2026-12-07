@@ -1,0 +1,11 @@
+{
+  "name": "usagectl",
+  "description": "Where your coding-agent tokens and money went: per day, week, month, session and pull request, and by cause, origin, harness and model. Runs the usagectl CLI on the trace files on your machine.",
+  "author": {
+    "name": "Understudy Labs",
+    "url": "https://github.com/understudylabs"
+  },
+  "homepage": "https://github.com/understudylabs/usagectl",
+  "repository": "https://github.com/understudylabs/usagectl",
+  "keywords": ["usage", "cost", "tokens", "prompt-cache", "claude-code", "codex"]
+}

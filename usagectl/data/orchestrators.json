@@ -1,0 +1,30 @@
+{
+ "_doc": "Origin rules. A session found in Orca's local session database is an Orca automation run when its Orca chat is named '<automation> run <N>', else an Orca bot home (cwd under ~/.orca/bots/<bot>/) or an Orca worker. Every other session is matched against these rules in order; the first rule whose conditions all hold wins; no match = terminal. Conditions: harness (claude_code | codex | opencode | pi | gemini | antigravity | amp | copilot | droid | codebuff | cline | hermes | goose | openclaw | kilo | kimi | qwen | grok | zcode | dsh), cwd (globs on the ~-form of the working directory: * = one path segment, ** = any depth), kind (main | subagent | workflow), originator (Codex session_meta.originator, Copilot CLI workspace.yaml client_name, Antigravity conversation source), entrypoint (Claude Code entrypoint). A rule with \"orca\": true resolves to orca/bot or orca/worker by cwd.",
+ "origins": {
+  "orca/bot": "Orca bot home",
+  "orca/worker": "Orca worker",
+  "orca/automation": "Orca automation run",
+  "conductor": "Conductor workspace",
+  "openhands/automation": "OpenHands automation run",
+  "openhands": "OpenHands",
+  "workflow": "Claude Code workflow",
+  "subagent": "Claude Code subagent",
+  "codex/exec": "Codex exec (script)",
+  "codex/app": "Codex app",
+  "copilot/vscode": "Copilot in VS Code",
+  "terminal": "Terminal"
+ },
+ "rules": [
+  {"origin": "conductor", "cwd": ["~/conductor/**"]},
+  {"origin": "openhands/automation", "cwd": ["~/.openhands/agent-canvas/workspaces/automation-runs/**"]},
+  {"origin": "openhands", "cwd": ["~/.openhands/**"]},
+  {"origin": "orca", "orca": true, "originator": ["orca_desktop", "orca"]},
+  {"origin": "orca", "orca": true, "entrypoint": ["orca"]},
+  {"origin": "orca", "orca": true, "cwd": ["~/.orca/bots/**", "~/orca/workspaces/**"]},
+  {"origin": "workflow", "harness": ["claude_code"], "kind": ["workflow"]},
+  {"origin": "subagent", "harness": ["claude_code"], "kind": ["subagent"]},
+  {"origin": "codex/exec", "originator": ["codex_exec"]},
+  {"origin": "codex/app", "originator": ["Codex Desktop", "T3 Code"]},
+  {"origin": "copilot/vscode", "harness": ["copilot"], "originator": ["vscode-agent-host"]}
+ ]
+}

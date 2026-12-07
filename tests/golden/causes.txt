@@ -1,0 +1,39 @@
+usagectl causes                      Nov 28 – Dec 4 · 4 harnesses · Europe/Paris
+$8.26 API-equivalent · 1.66M tokens · a proxy for plan quota (/usage)
+Claude Code $8.05 · Codex $0.16 · pi $0.04 · opencode $0.01
+
+┌───────────────────────────────────────┬────────┬──────┬───────┬────────────┐
+│ Where the $ comes from                │ Tokens │    $ │ Share │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Session and subagent starts           │   610k │ 4.64 │   56% │ ██████████ │
+│   6 starts · orca/bot 43%             │        │      │       │            │
+│   orca/bot: alice 1.60 · evilbot 0.40 │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Cache rebuilt after idle              │   230k │ 1.84 │   22% │ ████       │
+│   1 rebuild after >1 h idle           │        │      │       │            │
+│   orca/bot: alice 1.84                │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Output and thinking                   │    55k │ 1.02 │   12% │ ██▏        │
+│   Effort high 68%, medium 32%         │        │      │       │            │
+│   orca/bot: alice 0.56 · evilbot 0.02 │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Cache lost mid-session                │    80k │ 0.32 │    4% │ ▊          │
+│   1 bust (mostly model switch)        │        │      │       │            │
+│   conductor: widget 0.32              │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ New context written to cache          │    30k │ 0.24 │    3% │ ▌          │
+│   orca/bot 67% · orca/worker 33%      │        │      │       │            │
+│   orca/bot: alice 0.16                │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Uncached input                        │    56k │ 0.11 │    1% │ ▎          │
+│   orca/worker 89% · terminal 11%      │        │      │       │            │
+│   orca/worker: widget 0.10            │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Context re-read per call              │   600k │ 0.09 │    1% │ ▎          │
+│   Median 110k tokens per call         │        │      │       │            │
+│   orca/worker: widget 0.04            │        │      │       │            │
+├───────────────────────────────────────┼────────┼──────┼───────┼────────────┤
+│ Total                                 │  1.66M │ 8.26 │  100% │            │
+└───────────────────────────────────────┴────────┴──────┴───────┴────────────┘
+Each $ lands in exactly one cause · split by origin (--by) · --json
+Prices: list prices of 2026-12-06 · 1 call unpriced (claude-mystery-9)

@@ -1,0 +1,110 @@
+{
+ "schema": "usagectl.daily/2",
+ "version": "0.1.0",
+ "window": {
+  "from": "2026-12-03",
+  "to": "2026-12-04",
+  "tz": "UTC"
+ },
+ "unit": "api_equivalent_usd",
+ "by": [],
+ "order": "asc",
+ "rows": [
+  {
+   "date": "2026-12-03",
+   "input_tokens": 91418,
+   "output_tokens": 459051,
+   "reasoning_tokens": 152085,
+   "cache_write_tokens": 3757862,
+   "cache_write_1h_tokens": 3571137,
+   "cache_read_tokens": 104943438,
+   "total_tokens": 109251769,
+   "usd": 56.925325,
+   "calls": 962,
+   "unpriced_calls": 0,
+   "harnesses": [
+    "claude_code",
+    "codex",
+    "opencode"
+   ],
+   "models": [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "gpt-6.1-sol",
+    "claude-haiku-5-5"
+   ]
+  },
+  {
+   "date": "2026-12-04",
+   "input_tokens": 156934,
+   "output_tokens": 452225,
+   "reasoning_tokens": 153278,
+   "cache_write_tokens": 3806626,
+   "cache_write_1h_tokens": 3519518,
+   "cache_read_tokens": 103941337,
+   "total_tokens": 108357122,
+   "usd": 57.436064,
+   "calls": 980,
+   "unpriced_calls": 0,
+   "harnesses": [
+    "claude_code",
+    "codex",
+    "pi"
+   ],
+   "models": [
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "gpt-6.1-sol",
+    "claude-haiku-5-5"
+   ]
+  }
+ ],
+ "totals": {
+  "input_tokens": 248352,
+  "output_tokens": 911276,
+  "reasoning_tokens": 305363,
+  "cache_write_tokens": 7564488,
+  "cache_write_1h_tokens": 7090655,
+  "cache_read_tokens": 208884775,
+  "total_tokens": 217608891,
+  "usd": 114.36139,
+  "calls": 1942,
+  "unpriced_calls": 0,
+  "harnesses": [
+   "claude_code",
+   "codex",
+   "pi",
+   "opencode"
+  ],
+  "models": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-5",
+   "gpt-6.1-sol",
+   "claude-haiku-5-5"
+  ]
+ },
+ "quality": {
+  "files": 379,
+  "files_by_harness": {
+   "claude_code": 360,
+   "codex": 15,
+   "opencode": 1,
+   "pi": 3
+  },
+  "files_unreadable": 0,
+  "lines_skipped": 0,
+  "lines_skipped_share": 0.0,
+  "zst_read": 0,
+  "zst_reader": null,
+  "zst_skipped": 0,
+  "synthetic_ignored": 0,
+  "unpriced_calls": 0,
+  "unpriced_models": {},
+  "priced_as": {},
+  "calls_missing": {},
+  "records_skipped": {},
+  "notes": [],
+  "price_table_date": "2026-12-06"
+ },
+ "orca_db": "ok"
+}

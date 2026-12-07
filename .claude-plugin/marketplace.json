@@ -1,0 +1,17 @@
+{
+  "name": "understudylabs",
+  "owner": {
+    "name": "Understudy Labs",
+    "url": "https://github.com/understudylabs"
+  },
+  "metadata": {
+    "description": "Plugins from Understudy Labs."
+  },
+  "plugins": [
+    {
+      "name": "usagectl",
+      "source": "./",
+      "description": "Where your coding-agent tokens and money went: usage, cost per pull request and the causes of spend."
+    }
+  ]
+}

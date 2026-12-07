@@ -1,0 +1,7 @@
+# Changes to CI, the plugin, the skill, the command and the bundled data need
+# a review from the owner: they run on users' machines or publish releases.
+/.github/          @mathieuripert
+/skills/           @mathieuripert
+/commands/         @mathieuripert
+/.claude-plugin/   @mathieuripert
+/usagectl/data/    @mathieuripert

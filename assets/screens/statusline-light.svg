@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="769" height="118" viewBox="0 0 769 118" role="img" aria-label="Claude Code status line · usagectl statusline output">
+<rect x="0.5" y="0.5" width="768" height="117" rx="12" fill="#FFFDFA" stroke="#DDE1E7"/>
+<path d="M0.5 12.5a12 12 0 0 1 12-12h744 a12 12 0 0 1 12 12v22h-768z" fill="#ECEFF3"/>
+<line x1="0.5" y1="34.5" x2="768" y2="34.5" stroke="#DDE1E7"/>
+<circle cx="20" cy="17" r="5.5" fill="#CDD3DC"/>
+<circle cx="38" cy="17" r="5.5" fill="#CDD3DC"/>
+<circle cx="56" cy="17" r="5.5" fill="#CDD3DC"/>
+<text x="384" y="21" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#5A646D">Claude Code status line · usagectl statusline</text>
+<g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13">
+<text x="22.0" y="66" fill="#5A646D" textLength="39.0" lengthAdjust="spacingAndGlyphs">19:17</text>
+<text x="68.8" y="66" fill="#5A646D" textLength="85.8" lengthAdjust="spacingAndGlyphs">release-bot</text>
+<text x="162.4" y="66" fill="#13191D" textLength="23.4" lengthAdjust="spacingAndGlyphs">ctx</text>
+<text x="193.6" y="66" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">228k</text>
+<text x="232.6" y="66" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="248.2" y="66" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">cache</text>
+<text x="295.0" y="66" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">warm</text>
+<text x="334.0" y="66" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">till</text>
+<text x="373.0" y="66" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">20:14</text>
+<text x="419.8" y="66" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="435.4" y="66" fill="#13191D" textLength="23.4" lengthAdjust="spacingAndGlyphs">big</text>
+<text x="466.6" y="66" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">chat,</text>
+<text x="513.4" y="66" fill="#13191D" textLength="54.6" lengthAdjust="spacingAndGlyphs">re-read</text>
+<text x="575.8" y="66" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">≈</text>
+<text x="583.6" y="66" fill="#13191D" textLength="70.2" lengthAdjust="spacingAndGlyphs">$0.05/msg</text>
+<text x="22.0" y="86" fill="#5A646D" textLength="39.0" lengthAdjust="spacingAndGlyphs">21:14</text>
+<text x="68.8" y="86" fill="#5A646D" textLength="78.0" lengthAdjust="spacingAndGlyphs">storefront</text>
+<text x="162.4" y="86" fill="#13191D" textLength="23.4" lengthAdjust="spacingAndGlyphs">ctx</text>
+<text x="193.6" y="86" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">119k</text>
+<text x="232.6" y="86" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="248.2" y="86" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">cache</text>
+<text x="295.0" y="86" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">warm</text>
+<text x="334.0" y="86" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">till</text>
+<text x="373.0" y="86" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">22:12</text>
+<text x="22.0" y="106" fill="#5A646D" textLength="39.0" lengthAdjust="spacingAndGlyphs">22:27</text>
+<text x="68.8" y="106" fill="#5A646D" textLength="78.0" lengthAdjust="spacingAndGlyphs">storefront</text>
+<text x="162.4" y="106" fill="#13191D" textLength="23.4" lengthAdjust="spacingAndGlyphs">ctx</text>
+<text x="193.6" y="106" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">119k</text>
+<text x="232.6" y="106" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="248.2" y="106" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">cache</text>
+<text x="295.0" y="106" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">cold</text>
+<text x="334.0" y="106" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="349.6" y="106" fill="#13191D" textLength="31.2" lengthAdjust="spacingAndGlyphs">next</text>
+<text x="388.6" y="106" fill="#13191D" textLength="23.4" lengthAdjust="spacingAndGlyphs">msg</text>
+<text x="419.8" y="106" fill="#13191D" textLength="62.4" lengthAdjust="spacingAndGlyphs">rewrites</text>
+<text x="490.0" y="106" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">≈</text>
+<text x="497.8" y="106" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">$0.95</text>
+<text x="544.6" y="106" fill="#13191D" textLength="7.8" lengthAdjust="spacingAndGlyphs">·</text>
+<text x="560.2" y="106" fill="#13191D" textLength="62.4" lengthAdjust="spacingAndGlyphs">/compact</text>
+<text x="630.4" y="106" fill="#13191D" textLength="15.6" lengthAdjust="spacingAndGlyphs">or</text>
+<text x="653.8" y="106" fill="#13191D" textLength="46.8" lengthAdjust="spacingAndGlyphs">/clear</text>
+<text x="708.4" y="106" fill="#13191D" textLength="39.0" lengthAdjust="spacingAndGlyphs">first</text>
+</g></svg>
