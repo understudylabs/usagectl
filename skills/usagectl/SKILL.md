@@ -23,7 +23,7 @@ allowed-tools:
   - Bash(usagectl compare *)
   - Bash(usagectl prs *)
   - Bash(usagectl statusline --print-config)
-  - Bash(uvx --from git+https://github.com/understudylabs/usagectl@v0.1.0 usagectl *)
+  - Bash(uvx usagectl@0.1.0 *)
 ---
 
 # usagectl
@@ -40,12 +40,10 @@ command gives the short answer in one step.
 Use the first that works, and use the same command for every call after it:
 
 1. `command -v usagectl` prints a path: run `usagectl`.
-2. `command -v uvx` prints a path: run
-   `uvx --from git+https://github.com/understudylabs/usagectl@v0.1.0 usagectl`. The first run
-   downloads it from GitHub.
+2. `command -v uvx` prints a path: run `uvx usagectl@0.1.0`. The first run
+   downloads it from PyPI.
 3. Neither: stop and tell the user to install it, then ask again:
-   `uv tool install git+https://github.com/understudylabs/usagectl@v0.1.0`
-   (or `pipx install git+https://github.com/understudylabs/usagectl@v0.1.0`).
+   `uv tool install usagectl` (or `pipx install usagectl`).
    Do not install anything yourself.
 
 Below, `usagectl` means the command you found.

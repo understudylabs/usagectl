@@ -2,13 +2,6 @@
 
 Product work not in v0.1.
 
-- **PyPI release (on hold)**: until usagectl is on PyPI, every install line points to
-  GitHub (`uvx --from git+https://github.com/understudylabs/usagectl@v0.1.0 usagectl`,
-  `uv tool install git+https://github.com/understudylabs/usagectl@v0.1.0`). Once it is published,
-  switch them back to `uvx usagectl`, `uv tool install usagectl`, `pipx install usagectl`
-  and `pip install usagectl` in README.md (then `python3 scripts/pypi_readme.py`),
-  skills/usagectl/SKILL.md (steps and `allowed-tools`) and commands/causes.md
-  (`allowed-tools`). `.github/workflows/release.yml` already publishes on a release.
 - **Real traces for the new adapters**: Gemini CLI, Antigravity, Amp, Copilot CLI, Droid,
   Codebuff, Cline, Hermes Agent, Goose, OpenClaw, Kilo Code, Kimi CLI, Qwen Code, Grok
   Build, ZCode and DeepSeek Harness are checked against the reference tool on synthetic traces only.
