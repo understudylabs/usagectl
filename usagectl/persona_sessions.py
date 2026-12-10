@@ -41,9 +41,10 @@ INJECTED = re.compile(r"<(system[_-]instruction|system-reminder|environment_cont
                       r"permissions instructions|command-message|command-args|local-command-stdout|"
                       r"local-command-stderr|task-notification)>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
 # Any other <snake_case> or <kebab-case> block: context that apps and orchestrators wrap around what
-# the person typed (open browser tabs, attached files, plugin lists, ...). A message that is one such
-# block alone is judged by what is inside it.
+# the person typed (open browser tabs, attached files, plugin lists, ...). A block whose name says it
+# holds a reply (<question_reply>, ...) keeps what the person wrote inside it.
 TAGGED = re.compile(r"<([a-z][a-z0-9]*[_-][\w-]*)(?:\s[^>]*)?>(.*?)</\1\s*>", re.DOTALL | re.IGNORECASE)
+REPLY_TAG = re.compile(r"(?i)(?:^|[_-])(?:reply|answer)(?:$|[_-])")
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<permissions",
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
                      "Base directory for this skill", "This session is being continued", "[Image")
@@ -51,9 +52,9 @@ MACHINE_FIRST = re.compile(r'(?im)(^\s*\{\s*"|^name this chat\b|^resolve the mer
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
                            r'^\s*TASK[ _-]?ID\s*:|\byou are (?:a|an) (?:automated|dispatched)\b)')
 # Notes that tools write into the person's side of a chat at any point: a bracketed label first
-# ("[Tool] ..." or "[Tool: ...", not a markdown link), a forwarded message that starts with its
-# sender, or a message that is one <tag> block from start to end.
-MACHINE = re.compile(r"^\s*(?:\[(?!https?:|Image\b|Pasted\b)[A-Za-z](?![^\]\n]*\]\()|[─—–-]{2,}\s*from:|from: \S"
+# ("[Tool: ..." or "[Your notes changed; ...", unlike a typed "[BUG] ..." tag), a forwarded message that
+# starts with its sender, or a message that is one <tag> block from start to end.
+MACHINE = re.compile(r"^\s*(?:\[[A-Za-z][^\]\n]{0,120}?[:;]\s|[─—–-]{2,}\s*from:|from: \S"
                      r"|<([a-z]+)>.*</\1>\s*$)", re.IGNORECASE | re.DOTALL)
 # Codex Desktop puts attached files and response annotations first, then what was typed.
 REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
@@ -272,7 +273,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                 interrupts += 1
                 after_interrupt = True
             elif text and not text.startswith(INJECTED_PREFIXES):
-                if MACHINE.match(text) or not turns and MACHINE_FIRST.search(text[:4000]):
+                if MACHINE.match(text) or MACHINE_FIRST.search(text[:4000]):
                     # Written by a bot or orchestrator, not typed: a session it opened still counts
                     # when the person types in it later.
                     machine_opened |= not turns
@@ -317,8 +318,7 @@ def _typed(text):
     text = INJECTED.sub("", text)
     if INTERRUPT.match(text):
         return text.strip()
-    alone = TAGGED.fullmatch(text.strip())
-    text = alone[2] if alone else TAGGED.sub("", text)
+    text = TAGGED.sub(lambda block: block[2] if REPLY_TAG.search(block[1]) else "", text)
     request = REQUEST.search(text)
     return (text[request.end():] if request else text).strip()
 

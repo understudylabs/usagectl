@@ -434,8 +434,10 @@ class PersonaTest(unittest.TestCase):
                                        codex_user("<question_reply>Blue, please.</question_reply>"),
                                        codex_user("<turn_aborted>The user interrupted.</turn_aborted>")])
         write(folder / "heartbeat.jsonl", [app, codex_user("<heartbeat><job_id>x</job_id></heartbeat>")])
+        write(folder / "context-only.jsonl", [app, codex_user("TASK ID: build-4\nRun the synthetic checks."),
+                                              codex_user("<suggested_tools>- Example</suggested_tools>")])
         rows, stats = sessions.collect(self.home, self.env, NOW)
-        self.assertEqual((len(rows), stats["repeated_template"], stats["machine_started"]), (14, 0, 1))
+        self.assertEqual((len(rows), stats["repeated_template"], stats["machine_started"]), (14, 0, 2))
         by_id = {row["id"]: row for row in rows}
         self.assertEqual((by_id["page-0"]["turns"], by_id["page-0"]["first"]), (2, "Sketch the synthetic amber chart."))
         self.assertEqual(by_id["browser-0"]["first"], "Compare the synthetic amber plan.")
@@ -457,7 +459,9 @@ class PersonaTest(unittest.TestCase):
         chat(f"{projects}/mention.jsonl", "<tool_context>Example (owner)</tool_context>Summarize the synthetic thread.")
         chat(f"{projects}/bot-only.jsonl", "[Helper: item 3 is waiting]",
              "──── from: dispatch:ctx_1 (Example) ────\nCheck the synthetic queue.", "From: scheduler\nNightly run.")
-        chat(f"{projects}/worker.jsonl", "You are a dispatched worker.\nFix the palette.", "Also add a synthetic test.")
+        chat(f"{projects}/worker.jsonl", "You are a dispatched worker.\nFix the palette.", "Also add a synthetic test.",
+             "TASK ID: build-4\nRun the synthetic checks.")
+        chat(f"{projects}/tagged.jsonl", "[BUG] The synthetic build fails on Linux. Fix it.")
         chat(f"{projects}/titles.jsonl", "Name this chat from the user's first message.")
         chat(f"{projects}/subagents/helper.jsonl", "Read the synthetic file.")
         chat(".claude/work/projects/example/profile.jsonl", "Plan the synthetic migration.", entrypoint="sdk-ts")
@@ -467,9 +471,9 @@ class PersonaTest(unittest.TestCase):
 
         rows, stats = sessions.collect(self.home, self.env, NOW, include_excerpts=False)
         by_id = {row["id"]: row for row in rows}
-        self.assertEqual(sorted(by_id), ["bot", "codex-profile", "link", "mention", "profile", "worker"])
+        self.assertEqual(sorted(by_id), ["bot", "codex-profile", "link", "mention", "profile", "tagged", "worker"])
         self.assertEqual((by_id["bot"]["turns"], by_id["bot"]["redirected"]), (2, True))
-        self.assertEqual([by_id[name]["turns"] for name in ("link", "mention", "worker")], [1, 1, 1])
+        self.assertEqual([by_id[name]["turns"] for name in ("link", "mention", "tagged", "worker")], [1, 1, 1, 1])
         self.assertEqual(stats["machine_started"], 3)
 
         configured = dict(self.env, CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"))
