@@ -286,7 +286,7 @@ usagectl cache --period total --by harness
   <img src="assets/screens/cache-light.svg" alt="usagectl cache output" width="980">
 </picture>
 
-- `--period day|week|month|session|total` (default `day`); `--by harness|model|origin|project` adds rows, as in the other reports. The token and dollar totals are the same as `daily`'s.
+- `--period day|week|month|session|total` (default `day`); `--weekly` is short for `--period week`. `--by harness|model|origin|project` adds rows, as in the other reports. The token and dollar totals are the same as `daily`'s.
 - `--wide` adds the 5 min / 1 h write split, the read share of input $, the write premium, context tokens per call (average, p50, p90), rebuilds and busts. `--json` and `--csv` carry every metric.
 - Providers that report only cached vs uncached input (OpenAI, Gemini and others) show `-` for cache writes and what depends on them, never a 0.
 

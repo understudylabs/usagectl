@@ -203,9 +203,10 @@ def build_parser():
                                     "cache read tokens per write token, cache writes by cause and context size "
                                     "per call. Providers that report only cached vs uncached input (OpenAI and "
                                     "others) show - where a metric does not apply.")
-    layout(ca).add_argument("--period", choices=tuple(reports.CACHE_PERIODS), default="day",
+    layout(ca).add_argument("--period", choices=tuple(reports.CACHE_PERIODS), action="append", dest="periods",
                             help="one row per day, week, month or session, or one for the whole window "
                                  "(total; with --by, one row per key) (default day)")
+    layout(ca).add_argument("--weekly", action="store_true", help="short for --period week")
     by_arg(ca, "harness, model, origin or project; default: none")
     layout(ca).add_argument("--order", choices=("asc", "desc"), default=None,
                             help="asc: oldest (sessions: cheapest) first, desc: the reverse "
@@ -475,6 +476,11 @@ def main(argv=None, now=None, out=None, err=None, env=None, stdin=None):
             return 130
     if args.json and args.csv:
         parser.error("--json and --csv: give one")
+    if args.command == "cache":
+        periods = args.periods or []
+        if args.weekly and any(period != "week" for period in periods):
+            parser.error("--weekly can only be combined with --period week")
+        args.period = "week" if args.weekly else (periods or ["day"])[-1]
     old_tz = os.environ.get("TZ")
     if args.tz:
         os.environ["TZ"] = args.tz
