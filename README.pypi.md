@@ -84,6 +84,35 @@ offers the same from its menu.
 
 </details>
 
+### Persona: find your coding instrument
+
+Persona gives you one of 16 instruments based on how you build or explore,
+delegate or pair, guide a session, and work in short or long bursts. Read it as
+a playful snapshot, not a personality test. Until the reference group has at
+least 10 people, the card is provisional and shows sides, not percentages.
+
+- **Claude Code:** run `/plugin marketplace add understudylabs/usagectl` and `/plugin install usagectl@understudylabs`. In a new session run `/usagectl:persona`.
+- **Codex:** install the standalone skill with `DISABLE_TELEMETRY=1 npx --yes skills add understudylabs/usagectl --skill persona --agent codex --global --yes`, then pick `persona` in `/skills` or use `$persona`.
+- **Terminal, no model:** run `uvx usagectl persona` for a card made with simpler on-device rules.
+
+The skill uses a pinned `uvx` command and waits for your yes in chat. Persona
+is the only usagectl feature that reads the messages you typed. It samples up
+to 150 typed sessions from the last 90 days and needs at least 20 for a card.
+On a direct route, short excerpts of up to five typed messages per session
+and activity counts go to your agent's provider. Your agent labels the first
+three axes; Persona measures session length locally. Common keys, tokens, emails,
+usernames in paths and link details beyond the domain are removed by matching
+patterns, which can miss some. Persona sends no session data to Understudy
+Labs. Known Understudy or Orchestra gateway routes use on-device scoring;
+custom or unknown routes default to on-device unless you choose your agent.
+
+Your card stays on your device as an SVG and a shareable PNG. The PNG shows
+your instrument type; any reference comparison appears only in the SVG.
+With at least 100 typed sessions and evidence for all four axes, you may share
+four numbers yourself. The numbers always come from the same on-device rules,
+even when your own agent labels the card. For a terminal review, run
+`uvx usagectl persona share` (add `--from claude` or `--from codex` for a skill run).
+
 ## Quick start
 
 ```sh
@@ -1022,9 +1051,11 @@ Grok models at OpenRouter's.
 - **No network, no telemetry.** It opens no connection; a test runs it with every networking
   module blocked. The one exception you start yourself, `usagectl otel serve`, only listens,
   on 127.0.0.1 by default, and keeps token counts only (see OpenTelemetry).
-- **Token counts and metadata only.** It reads usage numbers, model names, timestamps,
-  working directories and branches. It never prints prompt, reply or tool text, and strips
-  control characters from everything it prints.
+- **Reports use token counts and metadata only.** The usage reports read usage numbers,
+  model names, timestamps, directories and branches, not prompt, reply or tool text.
+  Persona, and only Persona, reads the messages
+  you typed, only after you say yes. Its agent route can show short redacted excerpts
+  to your agent; its on-device route does not send excerpts.
 - **Git, read-only and local.** Only `prs --stats` runs `git log` on the default branch of
   the clones your calls ran in, and keeps the PR number and date of merge and squash commits.
   It never fetches.

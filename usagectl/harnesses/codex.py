@@ -27,17 +27,17 @@ ROOTS = ("sessions", "archived_sessions")
 MARKS = ('"token_usage_record"', '"token_count"', '"session_meta"', '"turn_context"')
 
 
-def _bases(home):
-    return [os.path.join(d, r) for d in env_roots(home, "CODEX_HOME", [".codex"]) for r in ROOTS]
+def roots(home, env=None):
+    return [os.path.join(d, r) for d in env_roots(home, "CODEX_HOME", [".codex"], env=env) for r in ROOTS]
 
 
 def exists(home):
-    return any(os.path.isdir(b) for b in _bases(home))
+    return any(os.path.isdir(b) for b in roots(home))
 
 
-def list_files(home):
+def list_files(home, env=None):
     out = []
-    for base in _bases(home):
+    for base in roots(home, env):
         out += glob.glob(os.path.join(base, "**", "*.jsonl"), recursive=True)
         out += glob.glob(os.path.join(base, "**", "*.jsonl.zst"), recursive=True)
     return out

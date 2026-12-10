@@ -24,15 +24,15 @@ MARK_TOOLS = ('"deferred_tools_delta"', '"mcp_instructions_delta"')
 MARK_COMPACT = '"compact_boundary"'
 
 
-def roots(home):
+def roots(home, env=None, include_missing=False):
     """projects/ folders to read, each once."""
     out, seen = [], set()
-    defaults = [os.path.join(xdg_dir(home, "XDG_CONFIG_HOME", ".config"), "claude"), os.path.join(home, ".claude")]
-    for d in env_roots(home, "CLAUDE_CONFIG_DIR", defaults):
+    defaults = [os.path.join(xdg_dir(home, "XDG_CONFIG_HOME", ".config", env), "claude"), os.path.join(home, ".claude")]
+    for d in env_roots(home, "CLAUDE_CONFIG_DIR", defaults, env=env):
         p = d if os.path.basename(d.rstrip(os.sep)) == "projects" and not os.path.isdir(os.path.join(d, "projects")) \
             else os.path.join(d, "projects")
         real = os.path.realpath(p)
-        if os.path.isdir(p) and real not in seen:
+        if (include_missing or os.path.isdir(p)) and real not in seen:
             seen.add(real)
             out.append(p)
     return out
@@ -42,9 +42,9 @@ def exists(home):
     return bool(roots(home))
 
 
-def list_files(home):
+def list_files(home, env=None):
     out = []
-    for r in roots(home):
+    for r in roots(home, env):
         out += glob.glob(os.path.join(r, "**", "*.jsonl"), recursive=True)
     return out
 

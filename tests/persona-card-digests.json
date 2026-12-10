@@ -1,0 +1,66 @@
+{
+  "BDCS": {
+    "svg": "0d2eadb6f3356d5c6b21a457837292cf0fecabf6628b6c8feb6c00190dac5d5f",
+    "png": "d11403ba63eabeeb864b2deba997e254633068f02883fe1b59d1731f33c35d4c"
+  },
+  "BDCM": {
+    "svg": "2c22dd3eb33ae95ec62b0630a3b4b17b047ecdb844c79ad8be6ef36ae1af2635",
+    "png": "4c35019a60fa24c0cd1063243a83c9d0c2169b4db9618460b2d215937a37dddd"
+  },
+  "BDFS": {
+    "svg": "de7f08b586d6ec39abece01160aa1cd1dec0d86fb5c3aa0f32f12bb01ac60fb4",
+    "png": "bb770221f24cdf042bef3c6e6e9235cc958fffac02e0a25fdd3dc362a6a7f92f"
+  },
+  "BDFM": {
+    "svg": "b0f97cb6c6ec91cac7a1a867a3c0f5b33b7409bcdb6de0b4b1351aed3612af97",
+    "png": "f820fccf9f4821b7af2123db43d0ee91ed0628042598d6690c1e5e90f71c1305"
+  },
+  "BPCS": {
+    "svg": "7d1960b017d89b572c68b384a6ad655f44d832d76240cd825dca6d124dd3065b",
+    "png": "aa337ee3ebef091a494b4d3fe7ca598d5c3ea507938c076b9cf56956a7da91db"
+  },
+  "BPCM": {
+    "svg": "1dedc406ca2b903455368d7334db8bed00e0d23f1cc189861abdebf3f6191ec3",
+    "png": "1c8c813d8d167e06b529941e2212da3e8793dfe22f49bd73c2915f30976f6404"
+  },
+  "BPFS": {
+    "svg": "e4fcc1d07114a23e6bf6b7eaec343a590f8d0eb39f52405e1a9250a95cb0f61b",
+    "png": "b1c2876215afb00451891bad26b8abbd300f421678be0d2efd6a5bcdd44fcac2"
+  },
+  "BPFM": {
+    "svg": "3f44f2583835c030c697efe5ecd068d8f320aff4eab18a50da94d2c0fe32108c",
+    "png": "f406db9c8194ec7b754fedc56b465b1e39c340d58367c20a8825635f5db211d1"
+  },
+  "EDCS": {
+    "svg": "08f83b04e2368e27bc135c4cda1e3a444b2ed7f545d4d8a047c9698bbec4230a",
+    "png": "9feeb9f01e0c264f00d26a6d26130ff25a70a5ffc4603592d008e82a4f37c1fd"
+  },
+  "EDCM": {
+    "svg": "624a4111c46c2460650fa4f4e25ad086e760a35b4de22e501c18c581e957098e",
+    "png": "09fc4e9cdcbaa4518e2de2e8c4a6b5a83db281eea2f9ea2ba619f246fa8bb435"
+  },
+  "EDFS": {
+    "svg": "7e82aa436351d8f0cdec612aa07711dfea96527e7fb116fb58b137124cfad84d",
+    "png": "2fbb4e289c2760c85fbce45ccc1f6a86c43493e4cdd767e6364e7566ce4cc622"
+  },
+  "EDFM": {
+    "svg": "32a7e6d80374ea8ae4fe48f11eedf4a15f6d2aa1e51c9627155f6974fc7cf5ad",
+    "png": "8d8a7ce3b4566d614ebe3f714fcc8935c896fc7e58596b80bf5e6aa491603053"
+  },
+  "EPCS": {
+    "svg": "4f59e8910404f9383bdbac9b2bee50c782d516ff65a9124fcf7566fd803f56cd",
+    "png": "b8be1e9f5ec6a04b4a6c2be3771ae39a1a1a34fa108d30b522786dc03e824102"
+  },
+  "EPCM": {
+    "svg": "efa3240df5b92525cfae2147cd5aadca035570a14d0a74a2d0df010dc0c0b718",
+    "png": "a494514f26096581751cb0c847180d442a07c0a8e59cc5c04bfb6039858b3513"
+  },
+  "EPFS": {
+    "svg": "a4247d2764b1f62b9fca40200f3fc71e895eb207604ab61444ddf1055d532d4a",
+    "png": "0c2ed65b56c1d2ec5befcca746b3dc9f7d6138f0996b6f739ce36152a01c53cc"
+  },
+  "EPFM": {
+    "svg": "578a75e8dcf5814711e4ea9a08f5915c16e04bcef80891632ac6af14cd0e78c5",
+    "png": "e316a9af842a564acfb7b80612973c533b73d59722181f507e59917c881c2894"
+  }
+}
