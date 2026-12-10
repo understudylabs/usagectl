@@ -414,6 +414,68 @@ class PersonaTest(unittest.TestCase):
         rows, stats = sessions.collect(self.home, self.env, NOW)
         self.assertEqual((len(rows), stats["repeated_template"]), (4, 5))
 
+    def test_context_blocks_around_typed_text_are_not_typed_text(self):
+        folder = self.home / ".codex/sessions"
+        app = {"type": "session_meta", "payload": {"originator": "example-app"}}
+        answer = {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                  "content": [{"type": "output_text", "text": "I renamed the synthetic palette."}]}}
+        for index, word in enumerate(("amber", "birch", "coral", "dune", "ember", "fjord")):
+            write(folder / f"page-{index}.jsonl", [
+                app, codex_user('<open_page_context>{"page_id":null}</open_page_context>'),
+                codex_user(f"Sketch the synthetic {word} chart."), answer, codex_user("Looks good, thanks.")])
+            write(folder / f"browser-{index}.jsonl", [
+                app, codex_user('<browser-tabs source="example">Tab: example.invalid'
+                                f'</browser-tabs>\n\n## My request: Compare the synthetic {word} plan.')])
+        write(folder / "files.jsonl", [app, codex_user("<suggested_tools>- Example</suggested_tools>\n"
+                                                       "Rename the synthetic palette."), answer,
+                                       codex_user("# Files mentioned by the user:\n## a.png: ~/a.png\n"
+                                                  "## My request: Stop, that is not what I meant.")])
+        write(folder / "reply.jsonl", [app, codex_user("Pick a synthetic color."), answer,
+                                       codex_user("<question_reply>Blue, please.</question_reply>"),
+                                       codex_user("<turn_aborted>The user interrupted.</turn_aborted>")])
+        write(folder / "heartbeat.jsonl", [app, codex_user("<heartbeat><job_id>x</job_id></heartbeat>")])
+        rows, stats = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual((len(rows), stats["repeated_template"], stats["machine_started"]), (14, 0, 1))
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual((by_id["page-0"]["turns"], by_id["page-0"]["first"]), (2, "Sketch the synthetic amber chart."))
+        self.assertEqual(by_id["browser-0"]["first"], "Compare the synthetic amber plan.")
+        self.assertEqual((by_id["files"]["first"], by_id["files"]["redirected"]), ("Rename the synthetic palette.", True))
+        self.assertEqual((by_id["reply"]["turns"], by_id["reply"]["later"], by_id["reply"]["interrupts"]),
+                         (2, ["Blue, please."], 1))
+
+    def test_tool_written_messages_are_skipped_and_profiles_are_read(self):
+        def chat(path, *texts, **kwargs):
+            answer = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}
+            rows = [claude_user(text, cwd=str(self.home / "work/repo"), **kwargs) for text in texts]
+            write(self.home / path, [row for user in rows for row in (user, answer)])
+
+        projects = ".claude/projects/example"
+        chat(f"{projects}/bot.jsonl", "[Helper: your other chats active in the last hour]",
+             "[Your NOTES.md was updated; this replaces your earlier notes.]",
+             "Draft the synthetic release note.", "Use the shorter title instead of the long one.")
+        chat(f"{projects}/link.jsonl", "[The synthetic guide](https://example.invalid) is out of date, fix it.")
+        chat(f"{projects}/mention.jsonl", "<tool_context>Example (owner)</tool_context>Summarize the synthetic thread.")
+        chat(f"{projects}/bot-only.jsonl", "[Helper: item 3 is waiting]",
+             "──── from: dispatch:ctx_1 (Example) ────\nCheck the synthetic queue.", "From: scheduler\nNightly run.")
+        chat(f"{projects}/worker.jsonl", "You are a dispatched worker.\nFix the palette.", "Also add a synthetic test.")
+        chat(f"{projects}/titles.jsonl", "Name this chat from the user's first message.")
+        chat(f"{projects}/subagents/helper.jsonl", "Read the synthetic file.")
+        chat(".claude/work/projects/example/profile.jsonl", "Plan the synthetic migration.", entrypoint="sdk-ts")
+        chat(".claude/plugins/example/ignored.jsonl", "Not a session folder.")
+        write(self.home / ".codex/work/sessions/2026/06/30/rollout-profile.jsonl",
+              [{"type": "session_meta", "payload": {"id": "codex-profile"}}, codex_user("Plan the synthetic launch.")])
+
+        rows, stats = sessions.collect(self.home, self.env, NOW, include_excerpts=False)
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual(sorted(by_id), ["bot", "codex-profile", "link", "mention", "profile", "worker"])
+        self.assertEqual((by_id["bot"]["turns"], by_id["bot"]["redirected"]), (2, True))
+        self.assertEqual([by_id[name]["turns"] for name in ("link", "mention", "worker")], [1, 1, 1])
+        self.assertEqual(stats["machine_started"], 3)
+
+        configured = dict(self.env, CLAUDE_CONFIG_DIR=str(self.home / ".claude"), CODEX_HOME=str(self.home / ".codex"))
+        rows, _ = sessions.collect(self.home, configured, NOW, include_excerpts=False)
+        self.assertFalse({"profile", "codex-profile"} & {row["id"] for row in rows})
+
     def test_redact_before_clipping_and_skip_single_turn_steering(self):
         example = ("Fake sk-ant-" + "x" * 56 + " sample@example.invalid /home/example/project "
                    r"C:\Users\example\fixture https://login:fake@example.invalid:8999/some/path?fake=param#fragment")

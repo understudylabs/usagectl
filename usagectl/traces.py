@@ -252,6 +252,22 @@ def env_roots(home, var, defaults, single=False, env=None):
     return [os.path.join(home, d) for d in defaults]
 
 
+def unset(var, env=None):
+    return not ((_ENV if env is None else env).get(var) or "").strip()
+
+
+def profiles(base, marker):
+    """Config folders nested one level inside `base` that have their own `marker`
+    folder, e.g. ~/.claude/work/projects: where profile switchers and apps that
+    run their own copy of an agent point CLAUDE_CONFIG_DIR or CODEX_HOME."""
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    return [os.path.join(base, n) for n in names
+            if n != marker and os.path.isdir(os.path.join(base, n, marker))]
+
+
 def xdg_dir(home, var, default, env=None):
     """$XDG_CONFIG_HOME / $XDG_DATA_HOME when set (real home only), else
     `default` under home."""

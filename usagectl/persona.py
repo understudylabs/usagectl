@@ -14,6 +14,8 @@ from . import persona_sessions as sessions
 
 MIN_CARD = 20
 MIN_SHARE = 100
+MORE_FOLDERS = ("Sessions in other folders? Set CLAUDE_CONFIG_DIR or CODEX_HOME to a comma-separated list of "
+                "folders, including the ones above, and run again.")
 CONSENT_SECONDS = 600
 BUSY = "A Persona command is still running. Wait for it before retrying."
 GATEWAY = "Your agent goes through the Orchestra gateway, so this card is scored on your laptop without a model."
@@ -109,6 +111,12 @@ def _load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _path_text(path, home):
+    path = Path(path)
+    return ("~/" + str(path.relative_to(home)) if path.is_relative_to(home)
+            else str(path).encode("unicode_escape").decode("ascii"))
+
+
 def _folder_text(location):
     return f"~/.usagectl-persona/{location.name}"
 
@@ -119,8 +127,8 @@ def _notice(location, folders, blocked=False, unknown=False, hosts=(), agent=Non
         notice.append(GATEWAY)
     notice.append(f"Persona reads messages you typed in Claude Code and Codex in the last {sessions.HISTORY_DAYS} days:")
     home = location.parent.parent
-    notice.extend("  ~/" + str(Path(path).relative_to(home)) if Path(path).is_relative_to(home) else
-                  "  " + str(path).encode("unicode_escape").decode("ascii") for path in folders)
+    notice.extend("  " + _path_text(path, home) for path in folders)
+    notice.append(MORE_FOLDERS)
     notice.append("It also reads activity counts and local session origin metadata to filter out automation.")
     notice.append(f"It samples up to {sessions.MAX_SESSIONS} typed sessions across that period.")
     if agent and not blocked:
@@ -231,7 +239,7 @@ def _result_text(location, state, profile):
 
 def _share_problem(state):
     if state["count"] < MIN_SHARE:
-        return f"Too few sessions to share scores; use at least {MIN_SHARE}."
+        return f"Too few sessions to share scores; use at least {MIN_SHARE}. " + MORE_FOLDERS
     if not state["steerable"]:
         return "No multi-message sessions to score steering; do not share these scores."
     return None
@@ -276,6 +284,11 @@ def _begin_response(location, state, out, err):
     return 0
 
 
+def _folders_hint(home, env):
+    folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
+    return "Read: " + ", ".join(_path_text(path, home) for path in folders) + "\n" + MORE_FOLDERS + "\n"
+
+
 def _collect(location, home, env, now, request, out, err):
     for filename in ("card.svg", "card.png", "card.json", "scores.json", "progress.json", "run.json", "status.txt"):
         (location / filename).unlink(missing_ok=True)
@@ -283,7 +296,8 @@ def _collect(location, home, env, now, request, out, err):
     quiet = bool(request and not use_agent)
     rows, _ = sessions.collect(home, env, now, include_excerpts=use_agent)
     if len(rows) < MIN_CARD:
-        message = f"Only {len(rows)} typed sessions found; need at least {MIN_CARD}. No card made.\n"
+        message = (f"Only {len(rows)} typed sessions found; need at least {MIN_CARD}. No card made.\n"
+                   + _folders_hint(home, env))
         if quiet:
             _write(location / "status.txt", message)
         if request:

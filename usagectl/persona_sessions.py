@@ -40,14 +40,25 @@ COMMANDS = {
 INJECTED = re.compile(r"<(system[_-]instruction|system-reminder|environment_context|user_instructions|"
                       r"permissions instructions|command-message|command-args|local-command-stdout|"
                       r"local-command-stderr|task-notification)>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
+# Any other <snake_case> or <kebab-case> block: context that apps and orchestrators wrap around what
+# the person typed (open browser tabs, attached files, plugin lists, ...). A message that is one such
+# block alone is judged by what is inside it.
+TAGGED = re.compile(r"<([a-z][a-z0-9]*[_-][\w-]*)(?:\s[^>]*)?>(.*?)</\1\s*>", re.DOTALL | re.IGNORECASE)
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<permissions",
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
                      "Base directory for this skill", "This session is being continued", "[Image")
 MACHINE_FIRST = re.compile(r'(?im)(^\s*\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
                            r'^\s*TASK[ _-]?ID\s*:|\byou are (?:a|an) (?:automated|dispatched)\b)')
-INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want)",
-                       re.IGNORECASE)
+# Notes that tools write into the person's side of a chat at any point: a bracketed label first
+# ("[Tool] ..." or "[Tool: ...", not a markdown link), a forwarded message that starts with its
+# sender, or a message that is one <tag> block from start to end.
+MACHINE = re.compile(r"^\s*(?:\[(?!https?:|Image\b|Pasted\b)[A-Za-z](?![^\]\n]*\]\()|[─—–-]{2,}\s*from:|from: \S"
+                     r"|<([a-z]+)>.*</\1>\s*$)", re.IGNORECASE | re.DOTALL)
+# Codex Desktop puts attached files and response annotations first, then what was typed.
+REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
+INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
+                       r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
 REDIRECT_START = re.compile(r"^\W*(?:stop|undo|revert|hold on|wait|arr[êe]te(?:z)?|attends?|attendez|annule(?:z)?)\b",
                             re.IGNORECASE)
@@ -199,6 +210,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
     after_interrupt = False
     tools, files, commands = Counter(), Counter(), Counter()
     interrupts = 0
+    machine_opened = False
     for line in _rows(path, reader):
         if len(line) > MAX_ROW:
             continue
@@ -255,14 +267,15 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                 interrupts += 1
                 after_interrupt = True
         if user:
-            text = INJECTED.sub("", _text(content)).strip()
+            text = _typed(_text(content))
             if INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True
             elif text and not text.startswith(INJECTED_PREFIXES):
-                if MACHINE_FIRST.search(text[:4000]):
-                    if not turns:
-                        return "machine_started", None
+                if MACHINE.match(text) or not turns and MACHINE_FIRST.search(text[:4000]):
+                    # Written by a bot or orchestrator, not typed: a session it opened still counts
+                    # when the person types in it later.
+                    machine_opened |= not turns
                 else:
                     if not turns:
                         template = _template(text)
@@ -280,10 +293,13 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                 timestamps.append(stamp)
     metadata = {key: meta[key] for key in ("cwd", "entrypoint", "originator") if isinstance(meta.get(key), str)}
     origin, _ = origins.tag(Call(harness, None, 0, "?", session_id=str(session_id), **metadata))
-    if origin in ("workflow", "subagent", "codex/exec") or origin.endswith(("/automation", "/bot")):
+    # Sessions in bots and automations count like any chat once the person types in them;
+    # sessions that agents or scripts start on their own never do.
+    if origin in ("workflow", "subagent", "codex/exec"):
         return "machine_started", None
     if not turns:
-        return "no_typed_text", None
+        return ("machine_started" if machine_opened or origin.endswith(("/automation", "/bot"))
+                else "no_typed_text"), None
     if not timestamps or max(timestamps) < cutoff:
         return "outside_window", None
     times = sorted(set(timestamps))
@@ -294,6 +310,17 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                   "template": template, "first": first, "later": later, "redirected": redirected,
                   "active_seconds": active, "interrupts": interrupts,
                   "tools": dict(tools), "files": dict(files), "commands": dict(commands)}
+
+
+def _typed(text):
+    """What the person typed in one user message, without the context blocks around it."""
+    text = INJECTED.sub("", text)
+    if INTERRUPT.match(text):
+        return text.strip()
+    alone = TAGGED.fullmatch(text.strip())
+    text = alone[2] if alone else TAGGED.sub("", text)
+    request = REQUEST.search(text)
+    return (text[request.end():] if request else text).strip()
 
 
 def _template(text):

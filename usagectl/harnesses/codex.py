@@ -1,5 +1,7 @@
-"""Codex: ~/.codex/sessions/**/*.jsonl and *.jsonl.zst (and archived_sessions).
-CODEX_HOME (comma-separated) replaces ~/.codex.
+"""Codex: ~/.codex/sessions/**/*.jsonl and *.jsonl.zst (and archived_sessions),
+plus config folders nested one level inside ~/.codex that have their own
+sessions/ (~/.codex/<name>/sessions). CODEX_HOME (comma-separated) replaces
+all of these.
 
 One call per `token_usage_record` (keyed by response id). Files without any such record
 fall back to `event_msg/token_count` info.last_token_usage, skipping repeated
@@ -20,7 +22,7 @@ import os
 import shutil
 import subprocess
 
-from ..traces import Call, env_roots, normalize_model, parse_file_cached, parse_ts
+from ..traces import Call, env_roots, normalize_model, profiles, unset, parse_file_cached, parse_ts
 
 NAME = "codex"
 ROOTS = ("sessions", "archived_sessions")
@@ -28,7 +30,10 @@ MARKS = ('"token_usage_record"', '"token_count"', '"session_meta"', '"turn_conte
 
 
 def roots(home, env=None):
-    return [os.path.join(d, r) for d in env_roots(home, "CODEX_HOME", [".codex"], env=env) for r in ROOTS]
+    dirs = env_roots(home, "CODEX_HOME", [".codex"], env=env)
+    if unset("CODEX_HOME", env):
+        dirs += profiles(dirs[0], "sessions")  # ~/.codex/<name>/sessions
+    return [os.path.join(d, r) for d in dirs for r in ROOTS]
 
 
 def exists(home):

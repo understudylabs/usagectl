@@ -1,7 +1,10 @@
 """Claude Code: ~/.claude/projects/**/*.jsonl and ~/.config/claude/projects
 (${XDG_CONFIG_HOME}/claude), incl. subagents/ and subagents/workflows/
-folders. CLAUDE_CONFIG_DIR (comma-separated config folders, or their
-projects/ folders) replaces both defaults.
+folders, plus config folders nested one level inside ~/.claude that have their
+own projects/ (~/.claude/<name>/projects: profile switchers and apps that run
+their own copy of Claude Code point CLAUDE_CONFIG_DIR there). CLAUDE_CONFIG_DIR
+(comma-separated config folders, or their projects/ folders) replaces all of
+these defaults.
 
 One assistant reply is written on several lines with the same message.id
 (one per content block); traces.load dedupes them globally. Kept records: assistant lines with
@@ -13,7 +16,7 @@ import glob
 import json
 import os
 
-from ..traces import Call, PrLink, env_roots, normalize_model, parse_file_cached, parse_ts, xdg_dir
+from ..traces import Call, PrLink, env_roots, normalize_model, profiles, unset, parse_file_cached, parse_ts, xdg_dir
 
 NAME = "claude_code"
 ROOT = ".claude/projects"
@@ -28,7 +31,10 @@ def roots(home, env=None, include_missing=False):
     """projects/ folders to read, each once."""
     out, seen = [], set()
     defaults = [os.path.join(xdg_dir(home, "XDG_CONFIG_HOME", ".config", env), "claude"), os.path.join(home, ".claude")]
-    for d in env_roots(home, "CLAUDE_CONFIG_DIR", defaults, env=env):
+    dirs = env_roots(home, "CLAUDE_CONFIG_DIR", defaults, env=env)
+    if unset("CLAUDE_CONFIG_DIR", env):
+        dirs += profiles(os.path.join(home, ".claude"), "projects")
+    for d in dirs:
         p = d if os.path.basename(d.rstrip(os.sep)) == "projects" and not os.path.isdir(os.path.join(d, "projects")) \
             else os.path.join(d, "projects")
         real = os.path.realpath(p)
