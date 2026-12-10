@@ -133,8 +133,8 @@ On a direct route, short excerpts of up to five typed messages per session
 and activity counts go to your agent's provider. Your agent labels the first
 three axes; Persona measures session length locally. Common keys, tokens, emails,
 usernames in paths and link details beyond the domain are removed by matching
-patterns, which can miss some. Persona sends no session data to Understudy
-Labs. Known Understudy or Orchestra gateway routes use on-device scoring;
+patterns, which can miss some. Persona sends no session data to Orchestra.
+Known Orchestra gateway routes use on-device scoring;
 custom or unknown routes default to on-device unless you choose your agent.
 
 Your card stays on your device as an SVG and a shareable PNG. The PNG shows

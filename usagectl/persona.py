@@ -138,7 +138,7 @@ def _notice(location, folders, blocked=False, unknown=False, hosts=(), agent=Non
     notice.append(f"Local card files and private scores are saved in {_folder_text(location)}. "
                   + ("Redacted batches are also stored there until the agent finishes. "
                      if agent and not blocked else "")
-                  + "Persona sends no session data to Understudy Labs. Sharing scores is separate and optional.")
+                  + "Persona sends no session data to Orchestra. Sharing scores is separate and optional.")
     return "\n".join(notice) + "\n"
 
 

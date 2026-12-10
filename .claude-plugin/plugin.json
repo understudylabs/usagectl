@@ -2,7 +2,7 @@
   "name": "usagectl",
   "description": "Where your coding-agent tokens and money went: per day, week, month, session and pull request, by cause, origin, harness and model, and how well prompt caching works. Runs the usagectl CLI on the trace files on your machine.",
   "author": {
-    "name": "Understudy Labs",
+    "name": "Orchestra",
     "url": "https://github.com/understudylabs"
   },
   "homepage": "https://github.com/understudylabs/usagectl",
