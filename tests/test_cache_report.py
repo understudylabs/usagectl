@@ -259,6 +259,16 @@ class ReconcileTest(unittest.TestCase):
             for line in out.splitlines():
                 self.assertLessEqual(len(line), 80, (argv, line))
 
+    def test_weekly_alias(self):
+        for fmt in ([], ["--json"]):
+            with self.subTest(format=fmt):
+                rc, expected, _ = render(self.h.root, ["cache", "--period", "week"] + fmt)
+                self.assertEqual(rc, 0)
+                for flags in (["--weekly"], ["--weekly", "--period", "week"]):
+                    rc, out, _ = render(self.h.root, ["cache"] + flags + fmt)
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(out, expected)
+
     def test_provider_rows_on_traces(self):
         """Codex reports cached vs uncached input only: its write cells are '-';
         Claude Code's are numbers; the cause table is shown."""
@@ -281,6 +291,15 @@ class ReconcileTest(unittest.TestCase):
 
 
 class CliTest(unittest.TestCase):
+    def test_weekly_conflicting_period(self):
+        for flags in (["--weekly", "--period", "day"], ["--period", "month", "--weekly"],
+                      ["--weekly", "--period", "total", "--period", "week"]):
+            with self.subTest(flags=flags), mock.patch("sys.stderr", new=io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as cm:
+                    cli.main(["cache"] + flags, out=io.StringIO(), env={})
+                self.assertEqual(cm.exception.code, 2)
+                self.assertIn("--weekly can only be combined with --period week", err.getvalue())
+
     def test_flags(self):
         h = Home()
         try:
