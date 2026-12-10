@@ -101,7 +101,7 @@ class ReadmeCommandsTest(unittest.TestCase):
         table = table[:table.index("\n\n")]
         parser = cli.build_parser()
         sub = [a for a in parser._actions if a.dest == "command"][0].choices
-        reports = [c for c in sub if c not in ("statusline", "otel")]   # not reports
+        reports = [c for c in sub if c not in ("statusline", "otel", "persona")]
         groups = {"all": reports, "periods": list(cli.PERIODS)}
         rows = 0
         for line in table.splitlines()[2:]:

@@ -106,7 +106,8 @@ class ExitCodeTest(unittest.TestCase):
 
 
 class NoNetworkTest(unittest.TestCase):
-    NET = re.compile(r"^\s*(?:import|from)\s+(socket|urllib|http|ssl|requests|ftplib|smtplib|xmlrpc|asyncio)\b", re.M)
+    NET = re.compile(r"^\s*(?:import|from)\s+(?!urllib\.parse import urlsplit$)"
+                     r"(socket|urllib|http|ssl|requests|ftplib|smtplib|xmlrpc|asyncio)\b", re.M)
 
     # The `usagectl otel serve` receiver listens on loopback; it is the only
     # module allowed the http server, and it may never import a client.

@@ -82,6 +82,7 @@ class ManifestTest(unittest.TestCase):
     def test_plugin_has_the_skill_and_the_command(self):
         name = json.loads(read(PLUGIN_JSON))["name"]
         self.assertTrue(os.path.isfile(os.path.join(plugin_dir(), "skills", name, "SKILL.md")))
+        self.assertTrue(os.path.isfile(os.path.join(plugin_dir(), "skills", "persona", "SKILL.md")))
         # /usagectl:causes, named after the CLI command it runs; never "usage", which
         # Claude Code's built-in /usage already means.
         commands = sorted(os.path.basename(p) for p in glob.glob(os.path.join(plugin_dir(), "commands", "*.md")))
@@ -163,7 +164,7 @@ class SkillTest(unittest.TestCase):
 class CommandsParseTest(unittest.TestCase):
     """Each `usagectl ...` in the skill and the command parses in the CLI."""
 
-    PLACEHOLDERS = {"N": "7", "<days>": "7", "YYYY-MM-DD": "2026-11-28"}
+    PLACEHOLDERS = {"N": "7", "<days>": "7", "YYYY-MM-DD": "2026-11-28", "AGENT": "claude"}
 
     def commands(self):
         files = glob.glob(os.path.join(plugin_dir(), "skills", "*", "SKILL.md"))
@@ -187,7 +188,7 @@ class CommandsParseTest(unittest.TestCase):
             except SystemExit:
                 self.fail("%s: usagectl %s does not parse" % (os.path.basename(path), args))
             subcommands.add(ns.command)
-        self.assertLessEqual(set(cli.PERIODS) | {"causes", "cache", "compare", "prs", "statusline"}, subcommands)
+        self.assertLessEqual(set(cli.PERIODS) | {"causes", "cache", "compare", "prs", "statusline", "persona"}, subcommands)
         flat = " ".join(a for _, a in found)
         for needed in ("causes --json", "daily --json --days", "cache --json", "compare --json", "prs --json"):
             self.assertIn(needed, flat)

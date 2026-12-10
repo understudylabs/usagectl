@@ -25,7 +25,8 @@ DESCRIPTION = ("Usage, cost and where the spend comes from, for coding agents. R
                "Codebuff, Cline, Hermes Agent, Goose, OpenClaw, Kilo Code, Kimi CLI, Qwen Code, Grok "
                "Build, ZCode, DeepSeek Harness, Roo Code, OpenHands and Zed on this machine, plus "
                "OpenTelemetry usage sent to `usagectl otel`. $ are API-equivalent list prices, "
-               "a proxy for plan quota. No network, no telemetry.")
+               "a proxy for plan quota. Reports use token counts and metadata; only Persona reads typed "
+               "messages, after consent. No outbound requests or telemetry from usagectl.")
 
 
 # Where each harness's traces are read (the variable replaces the default).
@@ -254,6 +255,8 @@ def build_parser():
     oi = osub.add_parser("import", help="read OTLP JSON files written by an OpenTelemetry Collector's file exporter")
     oi.add_argument("files", nargs="+", metavar="FILE", help="OTLP JSON (one export request per line, or one document; .gz ok)")
     oi.add_argument("--dir", metavar="PATH", default=None, help="a home-like folder to store into instead of your home")
+    from . import persona
+    persona.add_parser(sub)
     return p
 
 
@@ -337,6 +340,7 @@ def quick_help():
         "  cache       prompt-cache hit rate, tokens, $ and $ saved, per day or session",
         "  compare     before vs after, biggest move first",
         "  prs         cost per pull request, build vs coordination (--stats over time)",
+        "  persona     coding instrument; reads typed messages only after consent",
         "  statusline  one-line cache advisor for Claude Code's status line",
         "  otel        local OTLP receiver or collector file import",
         "",
@@ -462,6 +466,13 @@ def main(argv=None, now=None, out=None, err=None, env=None, stdin=None):
         return _statusline(args, now, out, err, env, stdin)
     if args.command == "otel":
         return _otel(args, parser, out, err, env)
+    if args.command == "persona":
+        from . import persona
+        try:
+            return persona.run(args, now, out, err, env, sys.stdin if stdin is None else stdin)
+        except KeyboardInterrupt:
+            err.write("\nInterrupted.\n")
+            return 130
     if args.json and args.csv:
         parser.error("--json and --csv: give one")
     old_tz = os.environ.get("TZ")

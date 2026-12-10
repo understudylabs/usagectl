@@ -231,19 +231,20 @@ def parse_file_cached(adapter, path, quality, parse_fn, extra_key=None):
     return records, extra_meta or {}
 
 
-def env_roots(home, var, defaults, single=False):
+def env_roots(home, var, defaults, single=False, env=None):
     """Data roots of one harness: the comma-separated paths in environment
     variable `var` when it is set (one path when `single`), else `defaults`
     (folders relative to `home`). A
     set variable replaces the default roots, it does not add to them."""
-    raw = (_ENV.get(var) or "").strip() if var else ""
+    raw = ((_ENV if env is None else env).get(var) or "").strip() if var else ""
     if raw:
         parts = [raw] if single else raw.split(",")
         out = []
         for p in parts:
             p = p.strip()
             if p:
-                p = os.path.abspath(os.path.expanduser(p))
+                p = os.path.abspath(os.path.join(home, p[2:]) if p.startswith("~/") and env is not None
+                                    else os.path.expanduser(p))
                 if p not in out:
                     out.append(p)
         if out:
@@ -251,10 +252,12 @@ def env_roots(home, var, defaults, single=False):
     return [os.path.join(home, d) for d in defaults]
 
 
-def xdg_dir(home, var, default):
+def xdg_dir(home, var, default, env=None):
     """$XDG_CONFIG_HOME / $XDG_DATA_HOME when set (real home only), else
     `default` under home."""
-    raw = (_ENV.get(var) or "").strip()
+    raw = ((_ENV if env is None else env).get(var) or "").strip()
+    if raw.startswith("~/") and env is not None:
+        return os.path.join(home, raw[2:])
     return os.path.abspath(os.path.expanduser(raw)) if raw else os.path.join(home, default)
 
 
