@@ -853,7 +853,7 @@ traces of those harnesses.
 
 | Harness | What is read | Token classes | Checked on |
 |---|---|---|---|
-| Claude Code | `~/.claude/projects` and `~/.config/claude/projects`, `**/*.jsonl` incl. subagents and workflows | input, output, cache read, 5-min and 1-h cache writes | real traces: every class and dollars |
+| Claude Code | `~/.claude/projects`, `~/.config/claude/projects` and profiles in `~/.claude/<name>/projects` (a folder with its own `settings.json`, such as Conductor's), `**/*.jsonl` incl. subagents and workflows | input, output, cache read, 5-min and 1-h cache writes | real traces: every class and dollars |
 | Codex | `~/.codex/sessions` and `archived_sessions`, `*.jsonl` and `*.jsonl.zst` | input, output (incl. reasoning), cache read, cache write | real traces: every class |
 | opencode | `~/.local/share/opencode/opencode.db` (or `opencode-<channel>.db`), legacy `storage/message/` | input, output, reasoning, cache read, cache write | real traces: every class |
 | pi | `~/.pi/agent/sessions/**/*.jsonl` | input, output, cache read, cache write | real traces: every class |

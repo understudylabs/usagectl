@@ -1,7 +1,9 @@
 """Claude Code: ~/.claude/projects/**/*.jsonl and ~/.config/claude/projects
 (${XDG_CONFIG_HOME}/claude), incl. subagents/ and subagents/workflows/
-folders. CLAUDE_CONFIG_DIR (comma-separated config folders, or their
-projects/ folders) replaces both defaults.
+folders, plus config profiles nested in ~/.claude (~/.claude/<profile>/ with
+its own projects/ and settings.json; Conductor and profile switchers set
+CLAUDE_CONFIG_DIR to one). CLAUDE_CONFIG_DIR (comma-separated config folders,
+or their projects/ folders) replaces all of these defaults.
 
 One assistant reply is written on several lines with the same message.id
 (one per content block); traces.load dedupes them globally. Kept records: assistant lines with
@@ -28,7 +30,10 @@ def roots(home, env=None, include_missing=False):
     """projects/ folders to read, each once."""
     out, seen = [], set()
     defaults = [os.path.join(xdg_dir(home, "XDG_CONFIG_HOME", ".config", env), "claude"), os.path.join(home, ".claude")]
-    for d in env_roots(home, "CLAUDE_CONFIG_DIR", defaults, env=env):
+    dirs = env_roots(home, "CLAUDE_CONFIG_DIR", defaults, env=env)
+    if dirs == [os.path.join(home, d) for d in defaults]:
+        dirs += profiles(os.path.join(home, ".claude"))
+    for d in dirs:
         p = d if os.path.basename(d.rstrip(os.sep)) == "projects" and not os.path.isdir(os.path.join(d, "projects")) \
             else os.path.join(d, "projects")
         real = os.path.realpath(p)
@@ -36,6 +41,17 @@ def roots(home, env=None, include_missing=False):
             seen.add(real)
             out.append(p)
     return out
+
+
+def profiles(config):
+    """Claude config folders nested one level inside `config`, e.g. ~/.claude/work/."""
+    try:
+        names = sorted(os.listdir(config))
+    except OSError:
+        return []
+    return [os.path.join(config, n) for n in names if n != "projects"
+            and os.path.isdir(os.path.join(config, n, "projects"))
+            and os.path.isfile(os.path.join(config, n, "settings.json"))]
 
 
 def exists(home):

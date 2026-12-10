@@ -37,17 +37,34 @@ COMMANDS = {
     "infra": r"\b(?:docker|terraform|kubectl|helm|pulumi)\b",
     "data": r"\b(?:psql|sqlite3|duckdb|mysql)\b",
 }
+# Context blocks that harnesses and orchestrators add around what the person typed. Codex Desktop
+# prefixes typed messages with app, browser and plugin context; Orca wraps @-mentions in <orca_context>.
 INJECTED = re.compile(r"<(system[_-]instruction|system-reminder|environment_context|user_instructions|"
                       r"permissions instructions|command-message|command-args|local-command-stdout|"
-                      r"local-command-stderr|task-notification)>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
+                      r"local-command-stderr|task-notification|in-app-browser-context|external_browser_tabs|"
+                      r"recommended_plugins|external_codex_apps_\w+|codex_internal_context|orca_context)"
+                      r"(?:\s[^>]*)?>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
+# A typed reply to the agent's question, wrapped by Codex: keep what the person wrote.
+UNWRAP = re.compile(r"<(send_user_message_question_reply)>(.*?)</\1\s*>", re.DOTALL)
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<permissions",
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
+                     "<in-app-browser-context", "<external_browser_tabs", "<recommended_plugins",
+                     "<external_codex_apps_", "<codex_internal_context", "<orca_context",
                      "Base directory for this skill", "This session is being continued", "[Image")
 MACHINE_FIRST = re.compile(r'(?im)(^\s*\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
                            r'^\s*TASK[ _-]?ID\s*:|\byou are (?:a|an) (?:automated|dispatched)\b)')
-INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want)",
-                       re.IGNORECASE)
+# Messages that orchestrators and bots write into the user's side of a chat, anywhere in a session:
+# Orca's bracketed notes and SOUL.md / MEMORY.md updates, its handoffs between chats, its dispatched-
+# worker brief, its setup-card clicks and branch-name prompt, and Codex automation heartbeats.
+MACHINE = re.compile(r"(?i)^\s*(?:\[(?:orca\b|your (?:soul|memory)\.md\b)|─{2,}\s*from:|"
+                     r"you are working inside orca\b|you are (?:a|an) dispatched worker\b|"
+                     r"card [\w-]+/[\w-]+ answered:|look around: find what is waiting on your owner\b|"
+                     r"generate a short git branch name\b|<heartbeat>)")
+# Codex Desktop puts attached files and response annotations first, then what was typed.
+REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
+INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
+                       r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
 REDIRECT_START = re.compile(r"^\W*(?:stop|undo|revert|hold on|wait|arr[êe]te(?:z)?|attends?|attendez|annule(?:z)?)\b",
                             re.IGNORECASE)
@@ -199,6 +216,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
     after_interrupt = False
     tools, files, commands = Counter(), Counter(), Counter()
     interrupts = 0
+    machine_opened = False
     for line in _rows(path, reader):
         if len(line) > MAX_ROW:
             continue
@@ -255,14 +273,17 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                 interrupts += 1
                 after_interrupt = True
         if user:
-            text = INJECTED.sub("", _text(content)).strip()
+            text = UNWRAP.sub(r"\2", INJECTED.sub("", _text(content)))
+            request = REQUEST.search(text)
+            text = (text[request.end():] if request else text).strip()
             if INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True
             elif text and not text.startswith(INJECTED_PREFIXES):
-                if MACHINE_FIRST.search(text[:4000]):
-                    if not turns:
-                        return "machine_started", None
+                if MACHINE.match(text) or not turns and MACHINE_FIRST.search(text[:4000]):
+                    # Written by a bot or orchestrator, not typed: a session it opened still counts
+                    # when the person types in it later.
+                    machine_opened |= not turns
                 else:
                     if not turns:
                         template = _template(text)
@@ -280,10 +301,13 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                 timestamps.append(stamp)
     metadata = {key: meta[key] for key in ("cwd", "entrypoint", "originator") if isinstance(meta.get(key), str)}
     origin, _ = origins.tag(Call(harness, None, 0, "?", session_id=str(session_id), **metadata))
-    if origin in ("workflow", "subagent", "codex/exec") or origin.endswith(("/automation", "/bot")):
+    # Bots and automations (Orca, OpenHands, ...) count like any chat once the person types in them;
+    # sessions that agents or scripts start on their own never do.
+    if origin in ("workflow", "subagent", "codex/exec"):
         return "machine_started", None
     if not turns:
-        return "no_typed_text", None
+        return ("machine_started" if machine_opened or origin.endswith(("/automation", "/bot"))
+                else "no_typed_text"), None
     if not timestamps or max(timestamps) < cutoff:
         return "outside_window", None
     times = sorted(set(timestamps))

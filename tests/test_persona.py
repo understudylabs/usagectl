@@ -363,6 +363,78 @@ class PersonaTest(unittest.TestCase):
         rows, stats = sessions.collect(self.home, self.env, NOW)
         self.assertEqual((len(rows), stats["repeated_template"]), (4, 5))
 
+    def test_codex_desktop_context_is_not_typed_text(self):
+        folder = self.home / ".codex/sessions"
+        app = {"type": "session_meta", "payload": {"originator": "Codex Desktop"}}
+        answer = {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                  "content": [{"type": "output_text", "text": "I renamed the synthetic palette."}]}}
+        for index, word in enumerate(("amber", "birch", "cedar", "dune", "ember", "fjord")):
+            write(folder / f"page-{index}.jsonl", [
+                app, codex_user('<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>'),
+                codex_user(f"Sketch the synthetic {word} chart."), answer, codex_user("Looks good, thanks.")])
+            write(folder / f"browser-{index}.jsonl", [
+                app, codex_user('<in-app-browser-context source="ambient-ui-state">Tab: example.invalid'
+                                f'</in-app-browser-context>\n\n## My request: Compare the synthetic {word} plan.')])
+        write(folder / "files.jsonl", [app, codex_user("<recommended_plugins>- Example</recommended_plugins>\n"
+                                                       "Rename the synthetic palette."), answer,
+                                       codex_user("# Files mentioned by the user:\n## a.png: ~/a.png\n"
+                                                  "## My request: Stop, that is not what I meant.")])
+        write(folder / "reply.jsonl", [app, codex_user("Pick a synthetic color."), answer,
+                                       codex_user("<send_user_message_question_reply>Blue, please."
+                                                  "</send_user_message_question_reply>"),
+                                       codex_user("<turn_aborted>The user interrupted.</turn_aborted>")])
+        write(folder / "heartbeat.jsonl", [app, codex_user("<heartbeat><automation_id>x</automation_id>"
+                                                           "</heartbeat>")])
+        rows, stats = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual((len(rows), stats["repeated_template"], stats["machine_started"]), (14, 0, 1))
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual((by_id["page-0"]["turns"], by_id["page-0"]["first"]), (2, "Sketch the synthetic amber chart."))
+        self.assertEqual(by_id["browser-0"]["first"], "Compare the synthetic amber plan.")
+        self.assertEqual((by_id["files"]["first"], by_id["files"]["redirected"]), ("Rename the synthetic palette.", True))
+        self.assertEqual((by_id["reply"]["turns"], by_id["reply"]["later"], by_id["reply"]["interrupts"]),
+                         (2, ["Blue, please."], 1))
+
+    def test_bot_sessions_count_when_the_person_types(self):
+        def chat(path, cwd, *texts, **kwargs):
+            answer = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}
+            rows = [claude_user(text, cwd=str(self.home / cwd), **kwargs) for text in texts]
+            write(self.home / path, [row for user in rows for row in (user, answer)])
+
+        projects = ".claude/projects/example"
+        chat(f"{projects}/bot.jsonl", ".orca/bots/helper", "[Orca: your other chats active in the last hour]",
+             "[Your SOUL.md was updated; this replaces your earlier standing instructions.]",
+             "Draft the synthetic release note.", "Use the shorter title instead of the long one.")
+        chat(f"{projects}/mention.jsonl", ".orca/bots/helper",
+             "<orca_context>Example (owner)</orca_context>Summarize the synthetic thread.")
+        chat(f"{projects}/bot-only.jsonl", ".orca/bots/helper", "[Orca: item 3 is in progress but nothing runs]",
+             "──── from: dispatch:ctx_1 (Example) ────\nCheck the synthetic queue.",
+             "Card google-setup/account answered: other", "Look around: find what is waiting on your owner.")
+        chat(f"{projects}/worker.jsonl", "orca/workspaces/repo/lima",
+             "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\nFix the palette.",
+             "Also add a synthetic test.")
+        chat(f"{projects}/titles.jsonl", "orca/workspaces/repo/lima", "Name this chat from the user's first message.")
+        chat(f"{projects}/automation.jsonl", ".openhands/agent-canvas/workspaces/automation-runs/one",
+             "Run the synthetic nightly check.", "Skip the slow suite tonight.")
+        chat(f"{projects}/subagents/helper.jsonl", "orca/workspaces/repo/lima", "Read the synthetic file.")
+        profile = self.home / ".claude/conductor-profile"
+        (profile / "projects").mkdir(parents=True)
+        (profile / "settings.json").write_text("{}")
+        chat(".claude/conductor-profile/projects/example/conductor.jsonl", "conductor/workspaces/repo/paris",
+             "Plan the synthetic migration.", entrypoint="sdk-ts")
+        chat(".claude/no-settings/projects/example/ignored.jsonl", "conductor/workspaces/repo/oslo", "Not a profile.")
+
+        rows, stats = sessions.collect(self.home, self.env, NOW, include_excerpts=False)
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual(sorted(by_id), ["automation", "bot", "conductor", "mention", "worker"])
+        self.assertEqual((by_id["bot"]["turns"], by_id["bot"]["redirected"]), (2, True))
+        self.assertEqual([by_id[name]["turns"] for name in ("mention", "worker", "automation")], [1, 1, 2])
+        self.assertEqual(stats["machine_started"], 3)
+        self.assertIn(str(profile / "projects"), [str(root) for root in sessions.roots(self.home, self.env)])
+
+        configured = dict(self.env, CLAUDE_CONFIG_DIR=str(self.home / ".claude"))
+        rows, _ = sessions.collect(self.home, configured, NOW, include_excerpts=False)
+        self.assertNotIn("conductor", {row["id"] for row in rows})
+
     def test_redact_before_clipping_and_skip_single_turn_steering(self):
         example = ("Fake sk-ant-" + "x" * 56 + " sample@example.invalid /home/example/project "
                    r"C:\Users\example\fixture https://login:fake@example.invalid:8999/some/path?fake=param#fragment")
