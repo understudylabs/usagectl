@@ -25,7 +25,7 @@ is not consent to read sessions.
    use this pinned version, even when `usagectl` is already installed:
 
    ```sh
-   uvx usagectl@0.2.0 persona --agent AGENT notice
+   uvx usagectl@0.3.0 persona --agent AGENT notice
    ```
 
    Display the whole privacy notice and ask the printed question. Keep the
@@ -41,13 +41,13 @@ is not consent to read sessions.
    Let the agent's normal shell permission check apply; do not pre-approve it.
 
    ```sh
-   uvx usagectl@0.2.0 persona --agent AGENT begin CODE
+   uvx usagectl@0.3.0 persona --agent AGENT begin CODE
    ```
 
    If it returns a card or status folder, show that path and stop labeling.
    The result opens locally when possible. It is private: do not open it or
    infer what is there. Say they can review eligible on-device scores in their
-   own terminal with `uvx usagectl@0.2.0 persona share --from AGENT`. Never run
+   own terminal with `uvx usagectl@0.3.0 persona share --from AGENT`. Never run
    that command in the agent. If the command is still running, wait for it. If
    its output was lost, retry `begin` with the same code and options. If the
    code expires, show a new notice and ask again. If the CLI says there are too
@@ -60,8 +60,8 @@ is not consent to read sessions.
    Do not label session length; the CLI measures it.
 
    ```sh
-   uvx usagectl@0.2.0 persona --agent AGENT batch
-   printf '%s\n' '["BD-","EPF"]' | uvx usagectl@0.2.0 persona --agent AGENT label BATCH_ID
+   uvx usagectl@0.3.0 persona --agent AGENT batch
+   printf '%s\n' '["BD-","EPF"]' | uvx usagectl@0.3.0 persona --agent AGENT label BATCH_ID
    ```
 
    Use the ID printed on the `Batch:` line and the actual JSON codes in row
@@ -75,12 +75,13 @@ is not consent to read sessions.
 4. When the CLI says all batches are labeled, run:
 
    ```sh
-   uvx usagectl@0.2.0 persona --agent AGENT finish
+   uvx usagectl@0.3.0 persona --agent AGENT finish
    ```
 
    Wait if the command is still running. If its output was lost, run `finish`
    again to retrieve the saved result and restore a missing PNG. Show the instrument,
-   sides and card paths. The PNG shows the type without any reference comparison.
+   sides and card paths. Say that the PNG shows only the type and is the one to
+   share. The private SVG shows where their sessions fall on each scale.
    A provisional card has no reference percentages; don't estimate any. If four shareable numbers are
    printed, show them exactly as one line and say they come from the simpler
    on-device method. Then ask whether the person wants the line to share
