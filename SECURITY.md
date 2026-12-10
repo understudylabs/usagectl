@@ -21,8 +21,8 @@ usagectl reads coding-agent log files on your machine, opens no outbound
 connection itself and sends no telemetry. Reports use token counts and
 metadata, not chat text. Only Persona reads messages you typed, after a yes.
 Its agent route exposes short, pattern-redacted excerpts to your own agent
-and its provider. Known Understudy or Orchestra gateway routes score the
-card on-device without putting session data in the conversation. Persona
+and its provider. Known Orchestra gateway routes score the card
+on-device without putting session data in the conversation. Persona
 writes private progress and card files to `~/.usagectl-persona/`. The one
 listener, `usagectl otel serve`, binds 127.0.0.1 unless you choose otherwise.
 Reports of anything that breaks these properties are especially welcome: code
