@@ -134,11 +134,13 @@ and activity counts go to your agent's provider. Your agent labels the first
 three axes; Persona measures session length locally. Common keys, tokens, emails,
 usernames in paths and link details beyond the domain are removed by matching
 patterns, which can miss some. Persona sends no session data to Orchestra.
+If your agent reaches an Orchestra gateway that Persona does not recognise, and your agent does the labeling, the excerpts pass through that gateway.
 Known Orchestra gateway routes use on-device scoring;
 custom or unknown routes default to on-device unless you choose your agent.
 
-Your card stays on your device as an SVG and a shareable PNG. The PNG shows
-your instrument type; any reference comparison appears only in the SVG.
+Share `card.png`: it shows only your instrument type and its four letters.
+Keep `card.svg` private: its four scales show where your sessions fall and
+the cutoff for each letter.
 With at least 100 typed sessions and evidence for all four axes, you may share
 four numbers yourself. The numbers always come from the same on-device rules,
 even when your own agent labels the card. For a terminal review, run
@@ -286,7 +288,7 @@ usagectl cache --period total --by harness
   <img src="assets/screens/cache-light.svg" alt="usagectl cache output" width="980">
 </picture>
 
-- `--period day|week|month|session|total` (default `day`); `--by harness|model|origin|project` adds rows, as in the other reports. The token and dollar totals are the same as `daily`'s.
+- `--period day|week|month|session|total` (default `day`); `--weekly` is short for `--period week`. `--by harness|model|origin|project` adds rows, as in the other reports. The token and dollar totals are the same as `daily`'s.
 - `--wide` adds the 5 min / 1 h write split, the read share of input $, the write premium, context tokens per call (average, p50, p90), rebuilds and busts. `--json` and `--csv` carry every metric.
 - Providers that report only cached vs uncached input (OpenAI, Gemini and others) show `-` for cache writes and what depends on them, never a 0.
 

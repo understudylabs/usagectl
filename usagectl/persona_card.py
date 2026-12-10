@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
-import textwrap
+import re
 from pathlib import Path
 
 DATA = Path(__file__).parent / "data"
@@ -34,12 +34,13 @@ TYPES = {
     "EPFS": ("Harmonica", "Pocket-sized questions and quick bursts of ideas, wherever curiosity strikes."),
     "EPFM": ("Flute", "Long, airy lines that wander freely and give big ideas room to grow."),
 }
-FAMILIES = {
-    "BD": ("Percussion", "build by delegating", "#33566A", "#E3EBEF"),
-    "BP": ("Strings", "build hands-on", "#0B7A5E", "#E2F1EA"),
-    "ED": ("Brass", "explore by delegating", "#806510", "#F7F0D9"),
-    "EP": ("Woodwinds", "explore side by side", "#7C4DEB", "#EFE9FE"),
-}
+FAMILIES = {"BD": "Percussion", "BP": "Strings", "ED": "Brass", "EP": "Woodwinds"}
+SCALE_LABELS = tuple((axis[1], axis[3]) if index < 3 else (axis[3], axis[1])
+                     for index, axis in enumerate(AXES))
+SCALE_LEFT, SCALE_RIGHT = 114, 286
+SCALE_TOP, SCALE_STEP = 493.4, 22.24
+ART_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
+ART_SHADOW = re.compile(r'<ellipse cx="200" cy="262"[^>]*/>')
 
 
 def assess(labels):
@@ -88,7 +89,7 @@ def _profile(code, method, bands):
             item["reference_band"] = bands[index]
         details.append(item)
     return {"method": method, "reference_method": REFERENCE_METHOD, "type": code, "instrument": name,
-            "section": FAMILIES[code[:2]][0], "tagline": tagline, "provisional": bands is None, "axes": details}
+            "section": FAMILIES[code[:2]], "tagline": tagline, "provisional": bands is None, "axes": details}
 
 
 def band_text(item):
@@ -98,67 +99,68 @@ def band_text(item):
     return f"Local rank {low}%" if low == high else f"Local rank {low}–{high}%"
 
 
-def provisional_svg(code):
-    return svg(_profile(code, None, None))
+def artwork(shapes):
+    return ART_SHADOW.sub("", shapes, count=1)
 
 
-def svg(card):
-    code = card["type"]
-    family, about, ink, tint = FAMILIES[code[:2]]
-    art = json.loads((DATA / "persona-instruments.json").read_text(encoding="utf-8"))[code]
-    number = list(TYPES).index(code) + 1
-    tagline = textwrap.wrap(card["tagline"], width=44)
-    caption = "Provisional type" if card["provisional"] else "Local reference ranks"
-    method = card["method"]
-    label = "On-device rules" if method == REFERENCE_METHOD else "Agent-labeled"
-    method_text = f'<text x="24" y="574" class="meta">{label}</text>' if method else ""
+def _outline(lines, glyphs):
+    groups = []
+    for font, scale, x, y, fill, positions in lines:
+        paths = []
+        for glyph, dx, dy in positions:
+            shift = f' transform="translate({dx} {dy})"' if dx or dy else ""
+            paths.append(f'<path d="{glyphs[font][glyph]}"{shift}/>')
+        groups.append(f'<g fill="{fill}" transform="translate({x} {y}) scale({scale} {-scale})">'
+                      f'{"".join(paths)}</g>')
+    return "".join(groups)
+
+
+def _scale_x(index, score):
+    share = 100 - score if index < 3 else score
+    return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * share / 100
+
+
+def _scales(lines, scores, ink):
     rows = []
-    for index, item in enumerate(card["axes"]):
-        top = 432 + 27 * index
-        left = item["side"] == item["left"]
-        rows.append(f'<text x="119" y="{top + 4}" class="right axis {"on" if left else ""}">{item["left"]}</text>'
-                    f'<rect x="130" y="{top - 4}" width="140" height="8" rx="4" fill="#ECEFF3"/>'
-                    f'<rect x="{152 if left else 200}" y="{top - 4}" width="48" height="8" rx="4" fill="{tint}"/>'
-                    f'<path d="M200 {top - 7}v14" stroke="#13191D" stroke-opacity=".12"/>'
-                    f'<circle cx="{152 if left else 248}" cy="{top}" r="7" fill="{ink}" stroke="white" stroke-width="2"/>'
-                    f'<text x="281" y="{top + (0 if band_text(item) else 4)}" class="axis {"" if left else "on"}">'
-                    f'{item["right"]}</text><text x="281" y="{top + 12}" class="rank">{band_text(item)}</text>')
-    tags = "".join(f'<text x="200" y="{381 + index * 20}" class="tag">{html.escape(line)}</text>'
-                   for index, line in enumerate(tagline))
+    for index, (line, score) in enumerate(zip(lines, scores)):
+        row = SCALE_TOP + SCALE_STEP * index
+        limit = _scale_x(index, line)
+        dot = "" if score is None else (
+            f'<circle cx="{_scale_x(index, score):g}" cy="{row:g}" r="6.8" fill="{ink}"/>')
+        rows.append(f'<g id="scale-{index + 1}">'
+                    f'<path d="M{SCALE_LEFT} {row:g}H{SCALE_RIGHT}" stroke="{ink}" stroke-width="2"/>'
+                    f'<line x1="{limit:g}" x2="{limit:g}" y1="{row - 9:g}" y2="{row + 9:g}" '
+                    f'stroke="{ink}" stroke-width="2"/>{dot}</g>')
+    return "".join(rows)
+
+
+def svg(code, *, scores=None, method=REFERENCE_METHOD, personal=True, data=None):
+    if data is None:
+        data = json.loads((DATA / "persona-card-design.json").read_text(encoding="utf-8"))
+    name, tagline = TYPES[code]
+    family = FAMILIES[code[:2]]
+    background, ink, palette = data["families"][code[:2]]
+    design = data["types"][code]
+    layout = design["personal" if personal else "share"]
+    art = json.loads((DATA / "persona-instruments.json").read_text(encoding="utf-8"))[code]
+    art = ART_COLOR.sub(lambda match: palette[match[0]], artwork(art))
+    letters = {letter: label for axis in AXES for letter, label in zip(axis[::2], axis[1::2])}
+    description = f'{family}. {tagline} ' + ", ".join(letters[letter] for letter in code) + "."
+    footer = ""
+    if personal:
+        scores = (None,) * len(AXES) if scores is None else scores
+        footer = _scales(PROVISIONAL_HAND_SET_LINES[method], scores, ink)
+        description += " Scales: " + "; ".join(f"{left} to {right}" for left, right in SCALE_LABELS) + "."
+        if scores[2] is None and any(score is not None for score in scores):
+            description += " No Controller or Free spirit evidence."
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img">
-<title>The {card['instrument']} — {code}</title>
-<desc>{caption}. {', '.join(item['side'] for item in card['axes'])}.</desc>
-<style>
-text {{font-family: Inter, system-ui, sans-serif; fill: #13191D;}}
-.center {{text-anchor: middle;}}
-.right {{text-anchor: end;}}
-.name {{font-size: 36px; font-weight: 500; letter-spacing: -1px;}}
-.code {{font-size: 14px; font-weight: 600; letter-spacing: 4px; fill: {ink};}}
-.tag {{font-size: 15px; fill: #5A646D;}}
-.meta {{font-family: 'Geist Mono', ui-monospace, monospace; font-size: 12px; fill: #68737D;}}
-.chip {{font-size: 12px;}}
-.axis {{font-size: 12px; fill: #68737D;}}
-.axis.on {{font-weight: 600; fill: #13191D;}}
-.rank {{font-size: 9px; fill: #5A646D;}}
-</style>
-<rect width="{WIDTH}" height="{HEIGHT}" fill="#FFFDFA"/>
-<rect x="1" y="1" width="398" height="588" rx="12" fill="#fff" stroke="#E3E5E7"/>
-<text x="24" y="34" class="meta">TYPE {number:02d} / 16</text>
-<text x="376" y="34" class="meta right">{family.upper()}</text>
-<svg x="40" y="48" width="320" height="231" viewBox="40 20 320 260">{art}</svg>
-<g class="center">
-<text x="202" y="294" class="code">{code}</text>
-<text x="200" y="329" class="name">The {card['instrument']}</text>
-<rect x="87" y="340" width="226" height="24" rx="12" fill="{tint}"/>
-<circle cx="103" cy="352" r="4" fill="{ink}"/>
-<text x="206" y="356" class="chip">{family} · {about}</text>
-{tags}
-</g>
-{''.join(rows)}
-<path d="M24 536h352" stroke="#ECEFF3"/>
-<text x="24" y="557" class="meta">usagectl persona</text>
-<text x="376" y="557" class="meta right">{caption}</text>
-{method_text}
+<title>{name} — {code}</title>
+<desc>{html.escape(description)}</desc>
+<rect width="{WIDTH}" height="{HEIGHT}" rx="14" fill="{background}"/>
+<svg x="14" y="39.2" width="372" height="{layout['art_height']}" viewBox="{design['view_box']}">{art}</svg>
+<path d="M26 {layout['divider']}H374" stroke="{ink}" stroke-width="2"/>
+{_outline(design['header'] + layout['text'], data['glyphs'])}
+{footer}
 </svg>
 '''
 
