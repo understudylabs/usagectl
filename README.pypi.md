@@ -10,6 +10,7 @@ uvx usagectl daily
 
 - 📊 **Daily, weekly and monthly reports**: tokens by class and dollars per period, split by harness, model, origin, project or cause, with a line chart of $ per day, $ bars and day-by-day sparklines.
 - 💬 **Sessions**: your 20 most expensive chats, named by project, bot or automation.
+- 🎸 **Persona**: get one of 16 instruments as a playful snapshot of how you code, in Claude Code, Codex or the terminal.
 - ⏳ **5-hour blocks**: the windows Claude's usage limits count, with the time left in the current one.
 - 🔍 **Causes**: where the $ comes from. Every dollar lands in exactly one cause: session starts, a cache rebuilt after idle, context re-read, output...
 - 💾 **Prompt cache**: hit rate, cache reads and writes in tokens and $, what cache reads saved net of the write premium, writes by cause, per day, harness or model.
@@ -56,14 +57,10 @@ skill uses `usagectl` from your PATH if it is there, else runs it through `uvx`.
 
 ### Skill only
 
-`skills/usagectl/SKILL.md` is a plain Agent Skill, for Claude
-Code without the plugin or any agent that reads skill folders. Copy its folder into your
-skills directory:
+Install the standalone skill without the plugin:
 
-```sh
-git clone https://github.com/understudylabs/usagectl
-cp -R usagectl/skills/usagectl ~/.claude/skills/    # every project; or a project's .claude/skills/
-```
+- **Claude Code:** `DISABLE_TELEMETRY=1 npx --yes skills add understudylabs/usagectl --skill usagectl --agent claude-code --global --yes`
+- **Codex:** `DISABLE_TELEMETRY=1 npx --yes skills add understudylabs/usagectl --skill usagectl --agent codex --global --yes`
 
 <details>
 <summary><b>Update and uninstall</b></summary>
@@ -77,7 +74,7 @@ cp -R usagectl/skills/usagectl ~/.claude/skills/    # every project; or a projec
 | `pip` | add `--upgrade` to the install line | `pip uninstall usagectl` |
 | `uvx` | add `--refresh` to the next run | `uv cache clean usagectl` |
 | Plugin | `claude plugin marketplace update understudylabs`, then `claude plugin update usagectl@understudylabs` | `claude plugin uninstall usagectl@understudylabs`, then `claude plugin marketplace remove understudylabs` |
-| Skill only | copy the folder again | `rm -r ~/.claude/skills/usagectl` |
+| Skill only | run the install command again | `DISABLE_TELEMETRY=1 npx --yes skills remove usagectl --global --yes` |
 
 A plugin update applies in the next Claude Code session. `/plugin` inside Claude Code
 offers the same from its menu.
