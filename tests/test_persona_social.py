@@ -1,0 +1,177 @@
+import io
+import unittest
+import tempfile
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+
+from usagectl import persona, persona_card as card, persona_social as social
+
+
+class LinksTest(unittest.TestCase):
+    def test_claim_is_omitted_until_configured(self):
+        self.assertEqual(persona.HOODIE_URL, "https://HOODIE_URL_TBD")
+        self.assertEqual(persona._hoodie_line("Cello", "local"), "")
+        with patch.object(persona, "HOODIE_URL", ""):
+            self.assertEqual(persona._hoodie_line("Cello", "local"), "")
+
+    def test_claim_source_and_instrument_anchor(self):
+        with patch.object(persona, "HOODIE_URL", "https://claim.example/hoodie"):
+            for source, expected in social.SOURCES.items():
+                for instrument, _ in card.TYPES.values():
+                    line = persona._hoodie_line(instrument, source)
+                    self.assertEqual(line, "Claim a limited edition anti ai ai club hoodie: "
+                                     f"https://claim.example/hoodie?from={expected}#{social.slug(instrument)}\n")
+
+    def test_public_link_contract_for_every_instrument_and_source(self):
+        for code, (instrument, _) in card.TYPES.items():
+            for source, expected in social.SOURCES.items():
+                url = urlsplit(social.share_url(code, source))
+                self.assertEqual(url.path, "/c")
+                self.assertEqual(parse_qs(url.query), {"i": [social.slug(instrument)],
+                                                      "t": [code], "from": [expected]})
+                self.assertEqual(url.fragment, "")
+
+    def test_scores_are_optional_and_strict(self):
+        self.assertEqual(parse_qs(urlsplit(social.share_url("BPCM", "local", [0, 100, 35, 8])).query)["s"],
+                         ["0,100,35,8"])
+        for scores in ([True, 0, 0, 0], [-1, 0, 0, 0], [101, 0, 0, 0], [0, 0, 0], ["0"] * 4):
+            with self.assertRaises(ValueError):
+                social.share_url("BPCM", "local", scores)
+        for code, source in (("<script>", "local"), ("BPCM", "other")):
+            with self.assertRaises(ValueError):
+                social.share_url(code, source)
+
+    def test_post_editor_encodes_text_and_nested_url(self):
+        text = social.post_text("BPCM")
+        self.assertEqual(text, "I'm the 🎻 Cello: long, patient bows with the agent until the tone is exactly right. Which instrument are you?")
+        link = social.share_url("BPCM", "codex", [0, 100, 35, 8])
+        query = parse_qs(urlsplit(social.editor_url("x", text, link)).query)
+        self.assertEqual(query, {"text": [text], "url": [link]})
+        self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link)).query),
+                         {"shareActive": ["true"], "text": [text + " " + link]})
+        self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link, linkedin_fallback=True)).query),
+                         {"url": [link]})
+        self.assertEqual(parse_qs(urlsplit(social.editor_url("x", text)).query), {"text": [text]})
+        self.assertNotIn("url=", social.editor_url("linkedin", text))
+
+    def test_each_post_uses_its_card_punchline_and_fits_x_with_a_link(self):
+        for code, (instrument, punchline) in card.TYPES.items():
+            text = social.post_text(code)
+            self.assertEqual(text, f"I'm the {social.EMOJI[code]} {instrument}: {punchline.lower()} Which instrument are you?")
+            # UTF-16 units conservatively count our emoji as two; X counts URLs as 23.
+            self.assertLessEqual(len(text.encode("utf-16-le")) // 2 + 1 + 23, 280)
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_linkedin_copies_text_and_opens_editor_without_posting(self, run):
+        out = io.StringIO()
+        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out, linkedin_fallback=True)
+        self.assertEqual(run.call_args_list[0].args[0], ["pbcopy"])
+        self.assertEqual(run.call_args_list[0].kwargs["input"].decode(), social.post_text("BPCM"))
+        self.assertEqual(run.call_args_list[1].args[0][0], "open")
+        self.assertIn("Post editor URL: " + run.call_args_list[1].args[0][1], out.getvalue())
+        self.assertIn("nothing has been posted", out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_linkedin_prefills_the_composer_without_changing_clipboard(self, run):
+        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), io.StringIO())
+        self.assertEqual(run.call_count, 1)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "open")
+        fields = parse_qs(urlsplit(argv[1]).query)
+        self.assertEqual(fields["shareActive"], ["true"])
+        self.assertIn(social.post_text("BPCM"), fields["text"][0])
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_image_fallback_copies_png_without_a_link(self, run):
+        out = io.StringIO()
+        path = Path(__file__)
+        social.open_editor("BPFS", "codex", "x", path, out, image_only=True)
+        self.assertEqual(run.call_args_list[0].args[0][0], "osascript")
+        self.assertNotEqual(run.call_args_list[0].args[0][-1], str(path))
+        self.assertEqual(len(run.call_args_list), 1)
+        self.assertIn("No browser opened", out.getvalue())
+        self.assertIn("Cmd+V", out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_x_copies_the_standard_card_and_keeps_the_published_link(self, run):
+        out = io.StringIO()
+        link = social.SHARE_BASE + "/p/random-card"
+        social.open_editor("BPCM", "codex", "x", Path(__file__), out, share_link=link)
+        self.assertEqual(run.call_args_list[0].args[0][0], "osascript")
+        self.assertEqual(parse_qs(urlsplit(run.call_args_list[1].args[0][1]).query)["url"], [link])
+        self.assertIn("Share link: " + link, out.getvalue())
+        self.assertIn("Cmd+V", out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    def test_replaced_or_symlinked_saved_png_is_never_copied(self):
+        with tempfile.TemporaryDirectory() as folder:
+            private = Path(folder) / "private.png"
+            private.write_bytes(b"private screenshot")
+            saved = Path(folder) / "card.png"
+            saved.symlink_to(private)
+            copied = []
+
+            def capture(argv, **kwargs):
+                if argv[0] == "osascript":
+                    path = Path(argv[-1])
+                    copied.append(path.read_bytes())
+                    self.assertFalse(path.is_symlink())
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+            with patch.object(social.subprocess, "run", side_effect=capture):
+                social.open_editor("BPCS", "local", "x", saved, io.StringIO())
+                saved.unlink()
+                saved.write_bytes(b"another private screenshot")
+                social.open_editor("BPCS", "local", "x", saved, io.StringIO())
+            self.assertEqual(copied, [card.png("BPCS")] * 2)
+            self.assertEqual(private.read_bytes(), b"private screenshot")
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_packaged_asset_symlinks_are_rejected(self, run):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / "persona-cards").mkdir()
+            private = data / "private.png"
+            private.write_bytes(b"private")
+            (data / "persona-cards/BPCS.png").symlink_to(private)
+            with patch.object(card, "DATA", data), self.assertRaises(ValueError):
+                social.copy_png("BPCS")
+        run.assert_not_called()
+
+    @patch.object(social.sys, "platform", "linux")
+    @patch.object(social.subprocess, "run")
+    def test_linux_x_opens_editor_with_manual_standard_asset_path(self, run):
+        out = io.StringIO()
+        social.open_editor("BPCM", "local", "x", Path("untrusted.png"), out)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][0], "xdg-open")
+        self.assertIn(str(card.png_path("BPCM")), out.getvalue())
+        run.reset_mock()
+        social.open_editor("BPCM", "local", "x", Path("untrusted.png"), out, image_only=True)
+        run.assert_not_called()
+        self.assertIn("No browser opened", out.getvalue())
+
+    @patch.object(social.sys, "platform", "win32")
+    @patch.object(social.os, "startfile", create=True)
+    def test_windows_x_opens_default_browser_without_a_clipboard(self, start):
+        out = io.StringIO()
+        social.open_editor("BPCM", "local", "x", Path("untrusted.png"), out)
+        self.assertTrue(start.call_args.args[0].startswith("https://x.com/intent/post?"))
+        self.assertIn(str(card.png_path("BPCM")), out.getvalue())
+
+    def test_null_controller_is_encoded_without_changing_other_raw_shares(self):
+        self.assertEqual(parse_qs(urlsplit(social.share_url("BPCM", "local", [70, 20, None, 80])).query)["s"],
+                         ["70,20,null,80"])
+        for scores in ([None, 20, 30, 80], [70, None, 30, 80], [70, 20, 30, None]):
+            with self.assertRaises(ValueError):
+                social.share_url("BPCM", "local", scores)
+
+
+if __name__ == "__main__":
+    unittest.main()

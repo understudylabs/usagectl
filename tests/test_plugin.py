@@ -111,8 +111,8 @@ class ManifestTest(unittest.TestCase):
         seen = 0
         for path in files:
             text = read(path)
-            self.assertNotRegex(text, r"uvx usagectl(?!@)", path)
-            for version in re.findall(r"uvx usagectl@(\S+?)[\s`)]", text):
+            self.assertNotRegex(text, r"uvx(?: --offline)? usagectl(?!@)", path)
+            for version in re.findall(r"uvx(?: --offline)? usagectl@(\S+?)[\s`)]", text):
                 seen += 1
                 self.assertEqual(version, __version__, path)
         self.assertGreater(seen, 3)
@@ -165,6 +165,14 @@ class CommandsParseTest(unittest.TestCase):
     """Each `usagectl ...` in the skill and the command parses in the CLI."""
 
     PLACEHOLDERS = {"N": "7", "<days>": "7", "YYYY-MM-DD": "2026-11-28", "AGENT": "claude"}
+
+    def test_persona_pin_targets_the_release_with_publish_and_clipboard_commands(self):
+        from usagectl import __version__
+        self.assertGreaterEqual(tuple(map(int, __version__.split("."))), (0, 4, 0))
+        parser = cli.build_parser()
+        for words in (("publish", "--preview"), ("publish", "--confirm", "receipt"),
+                      ("post", "--to", "x"), ("copy-card",), ("unpublish",)):
+            self.assertEqual(parser.parse_args(["persona", *words]).action, words[0])
 
     def commands(self):
         files = glob.glob(os.path.join(plugin_dir(), "skills", "*", "SKILL.md"))
