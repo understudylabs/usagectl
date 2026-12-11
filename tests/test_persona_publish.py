@@ -5,6 +5,7 @@ import socket
 import stat
 import tempfile
 import unittest
+from http.client import BadStatusLine, IncompleteRead
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -258,6 +259,38 @@ class PublishTest(unittest.TestCase):
         self.assertIn("no HTTP response", str(raised.exception))
         self.assertIn("check the wall", str(raised.exception))
         self.assertNotIn("private connection detail", str(raised.exception))
+
+    @patch.object(publisher, "build_opener")
+    def test_unreadable_success_is_uncertain_and_consumes_approval_without_a_traceback(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 200
+        failures = (IncompleteRead(b"private partial response", 100), BadStatusLine("private protocol detail"),
+                    ConnectionResetError("private connection detail"), EOFError("private stream detail"),
+                    b'{"private incomplete JSON":', b'\xff')
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__):
+                _, preview, _ = self.command("persona", "publish", "--preview")
+                code = re.search(r"Preview receipt: (\w+)", preview)[1]
+                path = self.home / ".usagectl-persona/local/publish-preview.json"
+                response.read.side_effect = failure if isinstance(failure, Exception) else None
+                response.read.return_value = failure if isinstance(failure, bytes) else b""
+                calls = opener.return_value.open.call_count
+                status, output, error = self.command("persona", "publish", "--confirm", code)
+                self.assertEqual(status, 1)
+                self.assertIn("HTTP 200", error)
+                self.assertIn("Your card may already be public", error)
+                self.assertIn("do not retry automatically", error)
+                self.assertIn(social.SHARE_BASE + "/wall", error)
+                self.assertIn("No delete key was saved", error)
+                self.assertIn("unpublish cannot remove it", error)
+                self.assertIn("copy its page link", error)
+                self.assertIn("ask the share-site operator to remove it", error)
+                self.assertNotIn("Traceback", output + error)
+                self.assertNotIn("private", output + error)
+                self.assertFalse(path.exists())
+                self.assertEqual(list((self.home / ".usagectl-persona/published").glob("*.json")), [])
+                self.assertEqual(self.command("persona", "publish", "--confirm", code)[0], 1)
+                self.assertEqual(opener.return_value.open.call_count, calls + 1)
 
 
 if __name__ == "__main__":

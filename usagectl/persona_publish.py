@@ -3,6 +3,7 @@
 import json
 import re
 import unicodedata
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -43,6 +44,14 @@ def payload(code, source, scores=None, name="", location=""):
     return fields
 
 
+def _uncertain(status):
+    detail = f"HTTP {status}" if status != "unknown" else "no HTTP response"
+    return (f"Could not confirm publication ({detail}). Your card may already be public; do not retry automatically.\n"
+            f"To check the wall, open {social.SHARE_BASE}/wall and look for your card. "
+            "No delete key was saved for this attempt, so usagectl persona unpublish cannot remove it. "
+            "If you find it, copy its page link and ask the share-site operator to remove it.")
+
+
 def publish(fields):
     request = Request(social.SHARE_BASE + "/api/publish", data=json.dumps(fields).encode("utf-8"),
                       headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
@@ -63,16 +72,13 @@ def publish(fields):
         if error.code in (400, 422):
             action = "Check the previewed fields, then preview and approve again."
         elif error.code >= 500:
-            action = "Keep your saved PNG and check the wall before trying again; do not retry automatically."
+            raise ValueError(_uncertain(error.code)) from None
         else:
             action = "Keep your saved PNG and try again later with a new preview."
         raise ValueError(f"Could not publish this card (HTTP {error.code}). {action}") from None
-    except (URLError, OSError, ValueError):
-        detail = f"HTTP {status}" if status != "unknown" else "no HTTP response"
-        raise ValueError(f"Could not confirm publication ({detail}). Keep your saved PNG and check the wall "
-                         "before trying again; do not retry automatically.") from None
-    invalid = (f"The publishing service returned an incomplete result (HTTP {status}). "
-               "Keep your saved PNG and contact the share-site operator; do not retry automatically.")
+    except (URLError, OSError, HTTPException, EOFError, ValueError):
+        raise ValueError(_uncertain(status)) from None
+    invalid = _uncertain(status)
     if not isinstance(result, dict):
         raise ValueError(invalid)
     identifier = result.get("id")
