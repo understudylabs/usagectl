@@ -17,6 +17,7 @@ from .traces import Call, parse_ts
 BATCH_SIZE = 30
 MAX_SESSIONS = 150
 HISTORY_DAYS = 90
+SAMPLE_WEEK_SECONDS = 7 * 86400
 TEMPLATE_REPEATS = 5
 MAX_ROW = 1024 * 1024
 TOOLS = {
@@ -574,9 +575,20 @@ def collect(home, env, now, include_excerpts=True):
 
 
 def sample(rows, limit=MAX_SESSIONS):
-    ordered = sorted(rows, key=lambda row: (row["end"], hashlib.sha256(row["id"].encode()).digest()))
-    count = min(len(ordered), limit)
-    return [ordered[(2 * index + 1) * len(ordered) // (2 * count)] for index in range(count)]
+    def rank(row):
+        identity = (row["harness"], row["id"])
+        digest = hashlib.sha256("\0".join(identity).encode()).digest()
+        return digest, identity
+
+    ordered = sorted(rows, key=rank)
+    weeks, remainder = {}, []
+    for row in ordered:
+        week = row["end"] // SAMPLE_WEEK_SECONDS
+        if week in weeks:
+            remainder.append(row)
+        else:
+            weeks[week] = row
+    return (list(weeks.values()) + remainder)[:limit]
 
 
 def _domain(match):

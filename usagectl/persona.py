@@ -157,7 +157,8 @@ def _notice(location, folders, blocked=False, unknown=False, hosts=(), agent=Non
     notice.append("It also reads activity counts and local session origin metadata to filter out automation.")
     notice.append("Recorded links let changes made by agents started in a session count toward Builder on this device. "
                   "Linked child evidence is not sent for agent labeling.")
-    notice.append(f"It samples up to {sessions.MAX_SESSIONS} typed sessions across that period.")
+    notice.append(f"It samples up to {sessions.MAX_SESSIONS} typed sessions, using a stable session order and covering "
+                  "each week with eligible sessions.")
     if agent and not blocked:
         notice.append("With agent labeling, your agent's provider receives short excerpts of the first and up to "
                       "four later typed messages, plus activity counts. Redaction uses patterns to strip common keys, "

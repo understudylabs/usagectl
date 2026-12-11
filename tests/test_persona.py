@@ -511,6 +511,19 @@ class PersonaTest(unittest.TestCase):
         self.assertLess(min(row["end"] for row in selected), NOW - 70 * 86400)
         self.assertGreater(max(row["end"] for row in selected), NOW - 7 * 86400)
 
+    def test_sampling_uses_stable_session_identity_and_keeps_weekly_coverage(self):
+        rows = [{"harness": harness, "id": str(index), "end": (60 + index % 13) * sessions.SAMPLE_WEEK_SECONDS}
+                for harness in ("codex", "claude_code") for index in range(120)]
+        selected = sessions.sample(rows)
+        self.assertEqual(len(selected), 150)
+        self.assertEqual(len({(row["harness"], row["id"]) for row in selected}), 150)
+        self.assertEqual({row["end"] for row in selected}, {row["end"] for row in rows})
+        self.assertEqual(selected, sessions.sample(list(reversed(rows))))
+        retimed = [dict(row, end=row["end"] + index) for index, row in enumerate(rows)]
+        self.assertEqual([(row["harness"], row["id"]) for row in selected],
+                         [(row["harness"], row["id"]) for row in sessions.sample(retimed)])
+        self.assertEqual(sessions.sample([], 0), [])
+
     def test_template_repeat_boundary(self):
         folder = self.home / ".claude/projects/example"
         for index in range(9):
