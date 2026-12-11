@@ -647,6 +647,47 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(gains, {"launch": ["spawn result"], "receipt": ["spawn result"], "structured": ["spawn result"]})
         self.assertTrue({"tree-child", "branch-child"} <= {row["id"] for row in rows})
 
+    def test_indirect_bash_launch_requires_a_complete_success_receipt(self):
+        base = self.home / ".claude/projects/example"
+        codex = self.home / ".codex/sessions"
+        variable = '"${LAUNCHER}" orchestration worker-start --spec "Check; then report" 2>&1'
+        for name, command, receipt, error, exit_code in (
+                ("variable", variable, "taskId={task} state=started terminal=term-example", False, None),
+                ("tail", variable + " | tail -n 20",
+                 'Linked to item 12 (fixture)\ndispatchId={task} state=ready workspace="repo::{cwd}"\nNext: fixture', False, None),
+                ("head", "agent launch | head -1", "taskId={task} state=ready terminal=term-example", False, 0),
+                ("partial", variable, "taskId={task} state=ready", False, None),
+                ("split", variable, "taskId={task} state=ready\nterminal=term-example", False, None),
+                ("bare", variable, "Task ID: {task}", False, None),
+                ("failure", variable, "Launch failed for {task}; state=ready terminal=term-example", False, None),
+                ("failed-state", variable, "taskId={task} state=failed terminal=term-example", False, None),
+                ("failure-footer", variable, "taskId={task} state=ready terminal=term-example\nLaunch failed", False, None),
+                ("error", variable, "taskId={task} state=ready terminal=term-example", True, None),
+                ("exit", variable, "taskId={task} state=ready terminal=term-example", False, 1),
+                ("quoted-argument", 'echo ";" "${LAUNCHER}" orchestration worker-start',
+                 "taskId={task} state=ready terminal=term-example", False, None),
+                ("ordinary-pipe", "echo orchestration worker-start | tail -n 1",
+                 "taskId={task} state=ready terminal=term-example", False, None)):
+            stamp = NOW - 1200
+            task, cwd = f"task-{name}", str(self.home / name)
+            result = {"stdout": receipt.format(task=task, cwd=cwd)}
+            if exit_code is not None:
+                result["exitCode"] = exit_code
+            write(base / f"{name}.jsonl", [claude_user(f"Review the synthetic {name} fixture."),
+                  {"type": "assistant", "message": {"content": [
+                      {"type": "tool_use", "name": "Bash", "id": "call", "input": {"command": command}}]}},
+                  {"type": "user", "message": {"content": [
+                      {"type": "tool_result", "tool_use_id": "call", "is_error": error}]},
+                   "toolUseResult": result}], stamp)
+            write(codex / f"child-{name}.jsonl", [
+                {"type": "session_meta", "payload": {"id": f"child-{name}", "cwd": cwd}},
+                codex_user(f"Your task ID: {task if name != 'tail' else 'task-unmatched'}\n=== TASK ===\nEdit the fixture."),
+                {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                     "input": "*** Add File: fixture.py"}}], stamp + 1)
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
+                         {"variable": ["spawn result"], "head": ["spawn result"], "tail": ["launch workspace"]})
+
     def test_ambiguous_spawn_claims_do_not_credit_either_parent(self):
         base = self.home / ".codex/sessions"
         for name in ("first-parent", "other-parent"):

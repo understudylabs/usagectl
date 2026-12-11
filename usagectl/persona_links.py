@@ -25,6 +25,9 @@ LAUNCH_TOOLS = {"spawn_agent", "launch_agent", "start_agent"}
 SHELL_TOOLS = {"Bash", "exec_command", "shell", "local_shell_call", "terminal"}
 LAUNCH_COMMANDS = {("agent", "launch"), ("agent", "session-start"),
                    ("orca", "orchestration", "worker-start"), ("orca", "orchestration", "dispatch")}
+VARIABLE_EXECUTABLE = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})')
+OUTPUT_FILTER = re.compile(r'(?:head|tail)(?:[ \t]+(?:-\d+|-n[ \t]*[+-]?\d+|--lines=[+-]?\d+))?')
+EXECUTABLE_VARIABLE = object()
 SHELL_TOKEN = re.compile(r'''2>&1|2>/dev/null|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>`'"\\])+|'''
                          r'''[;&|<>]+|\n|[^ \t\r]''')
 SHELL_FRAGMENT = re.compile(r'''('[^']*')|("(?:\\.|[^"\\])*")|(\\.)|([^'"\\]+)''')
@@ -77,11 +80,13 @@ def _arguments(arguments):
     return arguments
 
 
-def _launch_command(command, unwrap=True):
+def _launch_command(command, unwrap=True, indirect=False):
+    piped = False
     if isinstance(command, str):
         groups, parts, redirected = [], [], False
         try:
-            for token in SHELL_TOKEN.findall(command):
+            for match in SHELL_TOKEN.finditer(command):
+                token = match[0]
                 if token in {";", "&&", "\n"}:
                     if parts:
                         groups.append(parts)
@@ -89,6 +94,9 @@ def _launch_command(command, unwrap=True):
                     redirected = False
                 elif token in {"2>&1", "2>/dev/null"} and parts and not redirected:
                     redirected = True
+                elif token == "|" and indirect and OUTPUT_FILTER.fullmatch(command[match.end():].strip()):
+                    piped = True
+                    break
                 elif redirected:
                     return False
                 elif token[0] in ";&|<>`" or any(
@@ -97,7 +105,9 @@ def _launch_command(command, unwrap=True):
                         for symbol in SHELL_SUBSTITUTION.finditer(fragment[0])):
                     return False
                 else:
-                    parts.extend(shlex.split(token))
+                    variable = token[1:-1] if token.startswith('"') and token.endswith('"') else token
+                    parts.extend([EXECUTABLE_VARIABLE] if indirect and VARIABLE_EXECUTABLE.fullmatch(variable)
+                                 else shlex.split(token))
         except ValueError:
             return False
         if not parts and groups:
@@ -110,14 +120,16 @@ def _launch_command(command, unwrap=True):
     else:
         return False
     index = 0
-    while index < len(parts) and (parts[index] in {"env", "command", "exec"}
-                                  or re.match(r"^[A-Za-z_]\w*=", parts[index])):
+    while index < len(parts) and isinstance(parts[index], str) and (
+            parts[index] in {"env", "command", "exec"} or re.match(r"^[A-Za-z_]\w*=", parts[index])):
         index += 1
     if index == len(parts):
         return False
+    if parts[index] is EXECUTABLE_VARIABLE:
+        return any(parts[index + 1:index + len(prefix)] == list(prefix[1:]) for prefix in LAUNCH_COMMANDS)
     parts = [os.path.basename(parts[index]), *parts[index + 1:]]
-    if unwrap and parts[0] in {"sh", "bash", "zsh"} and len(parts) == 3 and parts[1] in {"-c", "-lc", "-cl"}:
-        return _launch_command(parts[2], False)
+    if unwrap and not piped and parts[0] in {"sh", "bash", "zsh"} and len(parts) == 3 and parts[1] in {"-c", "-lc", "-cl"}:
+        return _launch_command(parts[2], False, indirect)
     return any(tuple(parts[:len(prefix)]) == prefix for prefix in LAUNCH_COMMANDS)
 
 
@@ -128,7 +140,11 @@ def watched_call(name, arguments):
         return None
     args = _arguments(arguments)
     command = (args.get("command") or args.get("cmd")) if isinstance(args, dict) else None
-    return "shell" if _launch_command(command) else None
+    if _launch_command(command):
+        return "shell"
+    if name == "Bash" and _launch_command(command, indirect=True):
+        return "indirect shell"
+    return None
 
 
 def successful(result):
@@ -154,14 +170,26 @@ def shell_output(result):
     return None
 
 
-def _text_receipt(text):
+def _complete_receipt(fields):
+    refs = {value for key in ("dispatchId", "dispatch_id", "taskId", "task_id")
+            if (value := identifier(fields.get(key)))}
+    cwd = _workspace(fields.get("workspace"))
+    terminal = any(identifier(fields.get(key)) for key in ("terminal", "terminalId", "terminal_id"))
+    if refs and (cwd or terminal) and successful(fields) and fields.get("state") in ("ready", "started"):
+        return refs, {cwd} if cwd else set()
+    return set(), set()
+
+
+def _text_receipt(text, complete):
     lines = text.strip().splitlines()
     if not lines:
         return set(), set()
-    head = lines[1] if len(lines) > 1 and re.match(r"^Linked to item \d+ ", lines[0]) else lines[0]
-    if match := FULL_LAUNCH.fullmatch(head):
+    if len(lines) > 1 and re.match(r"^Linked to item \d+ ", lines[0]):
+        lines = lines[1:]
+    head = lines[0]
+    if not complete and (match := FULL_LAUNCH.fullmatch(head)):
         return {value for entry in match.groups() if (value := identifier(entry))}, set()
-    if head.startswith("dispatchId="):
+    if head.startswith(("dispatchId=", "taskId=") if complete else "dispatchId="):
         fields = {}
         cursor = 0
         for match in FIELD.finditer(head):
@@ -172,29 +200,42 @@ def _text_receipt(text):
             except ValueError:
                 return set(), set()
             cursor = match.end()
+        if head[cursor:].strip():
+            return set(), set()
+        if complete:
+            if any(line.strip() and not line.startswith("Next:") for line in lines[1:]):
+                return set(), set()
+            return _complete_receipt(fields)
         dispatch, task = identifier(fields.get("dispatchId")), identifier(fields.get("taskId"))
-        if not head[cursor:].strip() and dispatch and task and successful(fields) and fields.get("state") == "ready":
+        if dispatch and task and successful(fields) and fields.get("state") == "ready":
             cwd = _workspace(fields.get("workspace"))
             return {dispatch, task}, {cwd} if cwd else set()
-    elif match := WORKSPACE.fullmatch(text.strip()):
+    elif not complete and (match := WORKSPACE.fullmatch(text.strip())):
         cwd = _workspace(next(value for value in match.groups() if value is not None))
         return set(), {cwd} if cwd else set()
+    if complete:
+        return set(), set()
     matches = [LAUNCH_RECEIPT.fullmatch(line) for line in lines]
     refs = {value for match in matches if match and (value := identifier(match[1]))} if all(matches) else set()
     return refs, set()
 
 
-def launch_result(result):
+def launch_result(result, *, complete=False):
     if isinstance(result, str):
         try:
             result = json.loads(result)
         except (ValueError, RecursionError):
-            return _text_receipt(result)
+            return _text_receipt(result, complete)
     if not isinstance(result, dict) or not successful(result):
         return set(), set()
     refs, workspaces = set(), set()
     for obj in (result, result.get("result")):
         if isinstance(obj, dict) and successful(obj):
+            if complete:
+                complete_refs, complete_workspaces = _complete_receipt(obj)
+                refs.update(complete_refs)
+                workspaces.update(complete_workspaces)
+                continue
             for key in ("childSessionId", "child_session_id", "sessionId", "session_id", "threadId", "thread_id",
                         "agentSessionId", "agent_session_id", "agent_id", "taskId", "task_id", "dispatchId", "dispatch_id"):
                 if value := identifier(obj.get(key)):
