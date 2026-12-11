@@ -178,7 +178,8 @@ def _public_result(location):
             raise ValueError(FRESH_NOTICE)
         raise ValueError("No saved Persona result. Start again with a fresh notice or run Persona in your terminal.")
     result = _load(path)
-    if not isinstance(result, dict) or result.get("method") != card.METHOD or result.get("lines") != list(card.LINES):
+    if (not isinstance(result, dict) or result.get("method") != card.METHOD
+            or result.get("lines") != list(card.REFERENCE_LINES)):
         raise ValueError(FRESH_NOTICE)
     shares = result.get("shares")
     if (not isinstance(shares, list) or len(shares) != len(card.AXES)
@@ -366,7 +367,8 @@ def _collect(location, home, env, now, out, err):
         scores = card.percentages(shares)
         code = card.type_for(scores)
         _write(location / "card.svg", card.svg(code, scores=scores))
-        _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares, "lines": list(card.LINES)})
+        _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
+                                      "lines": list(card.REFERENCE_LINES)})
         return _show_result(location, *_public_result(location), out)
     folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
     err.write(message + "Read: " + ", ".join(_path_text(path, home) for path in folders) + "\n" + MORE_FOLDERS + "\n")

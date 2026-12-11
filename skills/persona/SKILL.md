@@ -20,6 +20,7 @@ what it needs and ask the person for approval to run it outside the sandbox.
 Tool approval does not grant consent to read sessions.
 
 Persona uses the same fixed rules on this laptop for both log sources.
+It compares your on-device shares with reference-group cutoffs to choose the letters and strengths.
 `--agent` selects the host and where the result is saved, not which logs to read.
 
 1. Check `command -v uvx`. If missing, ask the person to install `uv`. Use the

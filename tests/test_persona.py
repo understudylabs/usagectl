@@ -220,7 +220,7 @@ class PersonaTest(unittest.TestCase):
                 outputs.append(out.splitlines()[:5])
         self.assertEqual(outputs, [["The Violin · BPCS · Strings", "Builder 100%", "Pair 100%",
                                     "Controller 100%", "Sprinter 100%"]] * 3)
-        self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.LINES),
+        self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]]}] * 3)
 
     def test_finish_restores_the_png_without_rescanning(self):
@@ -636,7 +636,7 @@ class PersonaTest(unittest.TestCase):
             ("Rather, return a list.", False, True), ("Plutôt en bleu.", False, True),
             ("Wrong field.", False, True), ("Faux, le nom a changé.", False, True),
             ("Still not fixed.", False, True), ("Toujours pas.", False, True),
-            ("Try again.", False, True), ("Recommence avec les tests.", False, True),
+            ("Try again.", False, False), ("Recommence avec les tests.", False, False),
             ("That’s not what I asked.", False, True), ("Non, ce n’est pas ce que je voulais.", True, True),
             ("Stop.", True, True), ("Undo that edit.", True, True), ("Revert the change.", True, True),
             ("Annule.", True, True), ("Arrête maintenant.", True, True),
@@ -648,6 +648,45 @@ class PersonaTest(unittest.TestCase):
             ("Use blue rather than red.", False, False), ("Rather than JSON, use CSV.", False, False),
             ("List YAML instead of JSON.", False, False), ("Plutôt que du rouge, je préfère le bleu.", False, False),
             ("Mets du bleu au lieu du rouge.", False, False),
+            ("stop", True, True),
+            ("Cancel it please", False, True),
+            ("Hold on, before that", True, True),
+            ("wait, why did you push?", False, True),
+            ("Wait, which file?", True, False),
+            ("No, just implement it", False, True),
+            ("No, just implement it", True, False),
+            ("no", False, True),
+            ("no", True, False),
+            ("nah i'm talking about the modal", False, True),
+            ("nah, thanks", False, False),
+            ("Actually, use tavily", False, True),
+            ("Actually, use tavily", True, False),
+            ("You didn't fix the header section.", False, True),
+            ("Sorry, it should be in the README", False, True),
+            ("i SAID push them all", True, True),
+            ("I meant the other way around", True, True),
+            ("still happening, can you see why?", False, True),
+            ("It's still not working", False, True),
+            ("why did you run a scan there?", False, True),
+            ("Don't push yet.", True, True),
+            ("Please don't do anything that could reset the branch", False, False),
+            ("undo that change", True, True),
+            ("we can always revert to the current commit", False, False),
+            ("try again", False, False),
+            ("keep it simple", False, False),
+            ("That feels like overkill", False, False),
+            ("Arrête, ce n'est pas ça", True, True),
+            ("Tu as oublié les tests", False, True),
+            ("ça marche toujours pas", False, True),
+            ("pourquoi tu as supprimé le fichier ?", False, True),
+            ("ne touche pas au fichier", False, True),
+            ("Non, garde la version actuelle", True, False),
+            ("non merci", False, True),
+            ("Can you also add tests?", False, False),
+            ("yes please", True, False),
+            ("No problem, continue", False, False),
+            ("en fait plutôt en bleu", True, False),
+            ("en fait plutôt en bleu", False, True),
         ):
             with self.subTest(phrase=phrase, asked=asked):
                 self.assertEqual(sessions._redirected(phrase, asked), expected)
@@ -888,6 +927,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                 ("refused", "I will try another edit.", "Stop before changing the switches.", False, "C"),
                 ("interrupted", "I tried the green option.", "Use the blue one.", True, "C"),
                 ("no-as-answer", "Would you prefer green?", "No, thanks.", False, "F"),
+                ("full-width-question", "Would you prefer green？", "No, thanks.", False, "F"),
                 ("no-as-refusal", "I will add more switches now.", "No.", False, "C"),
                 ("no-with-instructions", "I will change the switches now.", "No, keep the switches as they are.", False, "C"),
                 ("no-in-a-sentence", "I checked the switches.", "No new switches at my end either.", False, "F"),
@@ -909,6 +949,18 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                     row = next(row for row in rows if row["id"] == name and row["harness"].startswith(agent))
                     self.assertEqual(sessions.local_label(row)[2], expected)
 
+    def test_stop_hook_feedback_is_not_a_typed_turn(self):
+        for folder, user in ((".claude/projects/example", claude_user), (".codex/sessions", codex_user)):
+            with self.subTest(folder=folder):
+                write(self.home / folder / "palette.jsonl", [user("Show the synthetic palette."),
+                      user("Stop hook feedback: lint the palette before finishing.")])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["turns"], 1)
+            self.assertEqual(row["injected_turns"], 1)
+            self.assertFalse(row["redirected"])
+
     def test_structured_question_and_tool_refusal(self):
         question = {"type": "assistant", "message": {"content": [
             {"type": "tool_use", "name": "AskUserQuestion", "input": {}}]}}
@@ -921,10 +973,10 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
         self.assertEqual({row["id"]: sessions.local_label(row)[2] for row in rows}, {"answer": "F", "refusal": "C"})
 
     def test_svg_dots_and_strengths_match_the_type_at_each_boundary(self):
-        for index, (axis, line) in enumerate(zip(card.AXES, card.LINES)):
+        for index, (axis, line) in enumerate(zip(card.AXES, card.REFERENCE_LINES)):
             for score in (0, line - 1, line, line + 1, 100):
                 with self.subTest(index=index, score=score):
-                    scores = list(card.LINES)
+                    scores = list(card.REFERENCE_LINES)
                     scores[index] = score
                     code = card.type_for(scores)
                     row = scale_rows(card.svg(code, scores=scores))[index]
@@ -938,7 +990,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                     self.assertTrue(card.score_display(index, score).startswith(axis[1] if favored else axis[3]))
 
     def test_rounded_session_share_at_a_limit_matches_the_inclusive_side(self):
-        for index, limit in enumerate(card.LINES):
+        for index, limit in enumerate(card.REFERENCE_LINES):
             wins, total = 10 * limit - 1, 1000
             labels = ["BDCM"] * wins + ["EPFS"] * (total - wins)
             scores = card.percentages(card.shares(labels))

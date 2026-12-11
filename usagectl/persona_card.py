@@ -9,7 +9,8 @@ DATA = Path(__file__).parent / "data"
 METHOD = "instrument-local-v3"
 AXES = (("B", "Builder", "E", "Explorer"), ("D", "Delegator", "P", "Pair"),
         ("C", "Controller", "F", "Free spirit"), ("M", "Marathoner", "S", "Sprinter"))
-LINES = (35, 55, 15, 40)
+# Use rounded reference group medians and revise the cutoffs as the group grows.
+REFERENCE_LINES = (55, 25, 35, 55)
 WIDTH, HEIGHT = 400, 590
 TYPES = {
     "BDCS": ("Snare Drum", "Sets a crisp, steady beat and keeps every agent marching in step."),
@@ -52,7 +53,7 @@ def percentages(shares):
 
 def type_for(scores):
     return "".join(axis[0] if score is not None and score >= line else axis[2]
-                   for axis, score, line in zip(AXES, validate_scores(scores), LINES))
+                   for axis, score, line in zip(AXES, validate_scores(scores), REFERENCE_LINES))
 
 
 def validate_scores(scores):
@@ -66,7 +67,7 @@ def validate_scores(scores):
 def score_display(index, share):
     if share is None:
         return "Controller: not enough to measure"
-    line = LINES[index]
+    line = REFERENCE_LINES[index]
     right = share >= line
     distance, span = (share - line, 100 - line) if right else (line - share, line)
     strength = 50 + (100 * distance + span) // (2 * span)
@@ -96,14 +97,14 @@ def _outline(lines, glyphs):
 
 
 def _scale_x(index, score):
-    line = LINES[index]
+    line = REFERENCE_LINES[index]
     position = .5 * score / line if score < line else .5 + .5 * (score - line) / (100 - line)
     return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * position
 
 
 def _scales(scores, ink):
     rows = []
-    for index, (line, score) in enumerate(zip(LINES, scores)):
+    for index, (line, score) in enumerate(zip(REFERENCE_LINES, scores)):
         row = SCALE_TOP + SCALE_STEP * index
         limit = (SCALE_LEFT + SCALE_RIGHT) / 2
         dot = "" if score is None else (

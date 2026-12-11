@@ -861,7 +861,9 @@ Explorer. If no typed session records tool calls, Persona cannot assign an
 instrument.
 
 Persona rounds each raw share to the nearest whole percent and compares it with
-its cutoff. The same comparison determines the letter and the displayed side.
+its cutoff. Cutoffs are median shares from the reference group, rounded to the
+nearest multiple of five, and are revised as the group grows. The same
+comparison determines the letter and the displayed side.
 Each scale puts the cutoff in the middle. On the right, strength is
 `50 + 50 × (share − cutoff) / (100 − cutoff)`; on the left it is
 `50 + 50 × (cutoff − share) / cutoff`, rounded to a whole number. Below 55%

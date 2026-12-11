@@ -62,7 +62,7 @@ TAGGED = re.compile(r"<([a-z][a-z0-9]*[_-][\w-]*)(?:\s[^>]*)?>(.*?)</\1\s*>", re
 REPLY_TAG = re.compile(r"(?i)(?:^|[_-])(?:reply|answer)(?:$|[_-])")
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<permissions",
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
-                     "Base directory for this skill", "This session is being continued", "[Image")
+                     "Base directory for this skill", "This session is being continued", "[Image", "Stop hook feedback:")
 INJECTED_PREFIXES = tuple(prefix.lower() for prefix in INJECTED_PREFIXES)
 MACHINE_FIRST = re.compile(r'(?im)(^\s*(?:\[\s*)?\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
@@ -82,27 +82,32 @@ REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
 INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
                        r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
-STOP_OPENERS = (r"stop", r"undo", r"revert", r"annule(?:z)?", r"arr[êe]te(?:z)?")
-CORRECTIONS = (
-    r"not what i", r"i meant", r"doesn['’]?t work", r"still broken", r"why did you", r"go back", r"never mind",
-    r"don['’]?t (?:do that|continue|proceed)", r"do not (?:do that|continue|proceed)", r"pas ce que",
-    r"je voulais dire", r"[çc]a ne marche pas", r"[çc]a marche pas", r"toujours cass[ée]", r"pourquoi as-tu",
-    r"pourquoi tu as", r"reviens en arri[èe]re", r"laisse tomber", r"ne fais pas [çc]a",
-)
-UNPROMPTED_OPENERS = (
-    r"hold on", r"wait", r"attends?", r"attendez", r"actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))",
-    r"en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))", r"rather(?=\s*[,!:—.])",
-    r"plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b)", r"wrong", r"faux", r"still not",
-    r"toujours pas", r"try again", r"recommence",
-    r"(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|problème)|merci|thanks)\b)"
-    r"\s*[,!:—.]\s*(?=\w)",
-)
+STOP_START = re.compile(r"^\W*(?:"
+    r"(?:stop|cancel|abort|halt|hold on|hang on|arr[êe]te[sz]?|stoppe|annule[sz]?)\b(?!-)|"
+    r"(?:undo|revert|roll ?back|put (?:it|that|this) back|remets|annule)\b|"
+    r"(?:(?:sorry|oops|ah)\W+)?(?:wrong|faux|incorrect|you (?:didn['’]?t|did not|forgot|missed|broke)|it should (?:be|have)|that should be|tu n['’]as pas|t['’]as pas)\b|"
+    r"(?:(?:sorry|ah|oh|no|nah)\W+)?(?:i meant|i mean|to be clear|i['’]?m talking about|i was talking about|my question was|nah,? i['’]?m|nope,? i['’]?m|je parlais de)\b|"
+    r"(?:(?:ok(?:ay)?|no|nah|please|pls|but|still|and|ah)\W+)?(?:don['’]?t|do not|never|ne)\s+(?:do (?!anything\b)|run|touch|change|commit|push|delete|remove|modify|edit|create|add|use|write|deploy|merge|install|rewrite|refactor|start|continue|proceed|implement|fais|touche|modifie|change|lance|pousse|supprime|ajoute|utilise)|"
+    r"(?:still not|toujours pas|same (?:error|issue|problem)|m[êe]me (?:erreur|probl[èe]me))\b)", re.IGNORECASE)
+
+REDIRECT_START = re.compile(r"^\W*(?:"
+    r"(?:wait|attends?|attendez)\b|"
+    r"(?:not yet|pas encore)\b|"
+    r"(?:actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))|en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))|rather(?=\s*[,!:—.])|plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b))|"
+    r"(?:(?:nope|nah)\b(?!\s*[,!:—.]?\s*(?:thanks|it['’]s (?:fine|ok|good)|that['’]s (?:fine|ok|good|it))\b)|(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|probl[èe]me)|merci|thanks)\b)\s*[,!:—.]\s*(?=\w)))", re.IGNORECASE)
+
+REDIRECT = re.compile(
+    r"\b(?:don['’]?t|do not) (?:do (?:that|this|it)|(?:\w+ )?(?:it|that|this) (?:yet|for now|anymore|any more))\b|\bne fais pas [çc]a\b|"
+    r"\b(?:that['’]?s not (?:it|right|what|correct|how)|this is not (?:what|right|correct)|that is not (?:what|right|correct)|not what i|c['’]est pas (?:[çc]a|ce que|bon|correct)|ce n['’]est pas (?:[çc]a|ce que|bon|correct)|pas [çc]a\b)|"
+    r"\b(?:i (?:already )?(?:said|told you)|i asked (?:you )?(?:to|for)|i meant|you forgot|you missed|you broke|that['’]?s wrong|this is wrong|it['’]?s wrong|should have been|j['’]ai dit|je t['’]ai dit|je voulais dire|tu as oubli[ée]|t['’]as oubli[ée])\b|"
+    r"\b(?:undo (?:it|this|that|those|these|the change|your|what)|revert (?:it|this|that|those|these|the change|your)|put (?:it|that|this) back|reviens en arri[èe]re|annule (?:[çc]a|tes|les modifs))\b|"
+    r"\b(?:(?:doesn['’]?t|does not|didn['’]?t|did not|still not|still doesn['’]?t) (?:work|working|fixed|fix it)|still (?:broken|failing|fails|the same|getting|seeing|happening|doesn['’]?t|does not|not)|same (?:error|issue|problem)|nothing (?:changed|happens|happened)|no change|(?:[çc]a )?(?:ne )?(?:marche|fonctionne) (?:toujours )?pas|toujours (?:pas|la m[êe]me|cass[ée])|m[êe]me erreur|rien n['’]a chang[ée])\b|"
+    r"\b(?:why (?:did|are|would|do) you|what are you doing|who (?:asked|told) you|i didn['’]?t ask|i did not ask|i never (?:asked|said)|pourquoi (?:tu|as-tu|t['’]as|est-ce que tu)|j['’]ai (?:pas|jamais) demand[ée]|je (?:n['’]ai|t['’]ai) (?:pas|jamais) demand[ée])\b|"
+    r"\b(?:still (?:happening|showing|the same|there|seeing|getting)|why (?:does|is|['’]s|do) (?:it|this|that) still|(?:in|to|the) wrong (?:place|file|folder|directory|branch|one)|toujours (?:le m[êe]me|l[àa])|au mauvais endroit)\b", re.IGNORECASE)
+
 UNPROMPTED_REFUSALS = (r"no(?:\W+thanks)?", r"non(?:\W+merci)?")
 REFUSAL_ACTIONS = (r"use", r"keep", r"leave", r"change", r"skip", r"stop", r"undo", r"utilise", r"garde",
                    r"laisse", r"ignore", r"arr[êe]te", r"annule")
-STOP_START = re.compile(r"^\W*(?:" + "|".join(STOP_OPENERS) + r")\b(?!-)", re.IGNORECASE)
-REDIRECT = re.compile(r"\b(?:" + "|".join(CORRECTIONS) + r")\b", re.IGNORECASE)
-REDIRECT_START = re.compile(r"^\W*(?:" + "|".join(UNPROMPTED_OPENERS) + r")\b", re.IGNORECASE)
 SHORT_ANSWER = re.compile(r"\W*(?:" + "|".join(UNPROMPTED_REFUSALS) + r")\W*", re.IGNORECASE)
 REFUSAL = re.compile(r"^\W*(?:no|non)\s*[,!:—.]\s*(?:" + "|".join(REFUSAL_ACTIONS) + r")\b", re.IGNORECASE)
 
@@ -430,7 +435,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
             if kind == "assistant" and payload.get("model") != "<synthetic>":
                 reply = _text(content).strip()
                 if reply and not sidechain:
-                    asked |= "?" in reply
+                    asked |= "?" in reply or "？" in reply
                 for block in _objects(content):
                     if block.get("type") == "tool_use":
                         asked |= not sidechain and block.get("name") == "AskUserQuestion"
@@ -493,7 +498,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
             if kind == "response_item" and item == "message" and payload.get("role") == "assistant":
                 reply = _text(content).strip()
                 if reply:
-                    asked |= "?" in reply
+                    asked |= "?" in reply or "？" in reply
             if kind == "response_item" and item in ("function_call", "custom_tool_call", "local_shell_call",
                                                      "web_search_call", "image_generation_call", "computer_call"):
                 asked |= payload.get("name") == "request_user_input"
