@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Tokens and dollars of every coding agent on your machine,<br>
+  <b>Tokens and dollars of Claude Code, Codex and 21 other coding agents on your machine,<br>
   plus the cost of each pull request and where the spend comes from.<br>
   23 agents, read from the logs they already keep. Nothing leaves your machine.</b>
 </p>
