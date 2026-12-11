@@ -858,8 +858,13 @@ name the rows that changed most since last week.
 
 ### What does 77% Builder mean?
 
-The raw Builder share is the percentage of your sampled sessions that built
-something. A raw share of 70%, compared with the provisional line at 35%,
+The raw Builder share is the percentage of sampled sessions with recorded tool
+calls that led to code, interface, infrastructure or data changes or commits.
+Changes count whether your agent made them directly or an agent it started made
+them, when the logs record the link. Documentation-only edits do not count.
+Sessions without tool-call records are not classified as Explorer. If no sampled
+session records tool calls, Persona cannot assign an instrument.
+A raw share of 70%, compared with the provisional line at 35%,
 shows as **Builder 77%**. The percentage describes the strength of that side,
 not a percentile or the raw share. The four raw lines are 35% Builder, 55%
 Delegator, 15% Controller and 40% Marathoner.

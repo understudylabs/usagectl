@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import persona_links as links
 from .attribution import ACTIVE_GAP_S, Origins
 from .harnesses import claude_code, codex
 from .traces import Call, parse_ts
@@ -48,6 +49,7 @@ REPLY_TAG = re.compile(r"(?i)(?:^|[_-])(?:reply|answer)(?:$|[_-])")
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<permissions",
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
                      "Base directory for this skill", "This session is being continued", "[Image")
+INJECTED_PREFIXES = tuple(prefix.lower() for prefix in INJECTED_PREFIXES)
 MACHINE_FIRST = re.compile(r'(?im)(^\s*\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
                            r'^\s*TASK[ _-]?ID\s*:|\byou are (?:a|an) (?:automated|dispatched)\b)')
@@ -56,13 +58,23 @@ MACHINE_FIRST = re.compile(r'(?im)(^\s*\{\s*"|^name this chat\b|^resolve the mer
 # starts with its sender, or a message that is one <tag> block from start to end.
 MACHINE = re.compile(r"^\s*(?:\[[A-Za-z][^\]\n]{0,120}?[:;]\s|[─—–-]{2,}\s*from:|from: \S"
                      r"|<([a-z]+)>.*</\1>\s*$)", re.IGNORECASE | re.DOTALL)
+MACHINE_ENVELOPE = re.compile(r"(?im)^(?:Your (?:coordinator|task ID|[\w-]+ session ID)\s*(?:is)?\s*:|"
+                              r"=== TASK ===|<tool[_-](?:result|output)\b|(?:stdout|stderr|tool output):\s*$|"
+                              r"you are (?:an? )?(?:scheduled|automated)\b)")
+INJECTED_ORIGINS = {"system", "tool", "automation", "task-notification", "agent-notification"}
 # Codex Desktop puts attached files and response annotations first, then what was typed.
 REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
 INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
                        r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
-REDIRECT_START = re.compile(r"^\W*(?:stop|undo|revert|hold on|wait|arr[êe]te(?:z)?|attends?|attendez|annule(?:z)?)\b",
-                            re.IGNORECASE)
+REDIRECT_START = re.compile(
+    r"^\W*(?:stop|undo|revert|hold on|wait|arr[êe]te(?:z)?|attends?|attendez|annule(?:z)?|"
+    r"actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))|en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))|"
+    r"rather\b(?!\s+(?:than|good|nice)\b)|plutôt|"
+    r"wrong|faux|still not|toujours pas|try again|recommence|"
+    r"(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|problème)|merci|thanks)\b)"
+    r"\s*[,!:—.]\s*(?=\w))\b",
+    re.IGNORECASE)
 REDIRECT = re.compile(
     r"\b(?:not what i|i meant|doesn['’]?t work|still broken|rather than|why did you|go back|never mind|"
     r"instead of|don['’]?t (?:do that|continue|proceed)|do not (?:do that|continue|proceed)|"
@@ -199,9 +211,23 @@ def _tool(counts, files, commands, name, arguments):
         commands[category] += 1
 
 
-def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
+def _parent_id(meta):
+    source = meta.get("source")
+    subagent = source.get("subagent") if isinstance(source, dict) else None
+    spawn = subagent.get("thread_spawn") if isinstance(subagent, dict) else None
+    if isinstance(spawn, dict) and isinstance(spawn.get("parent_thread_id"), str):
+        return spawn["parent_thread_id"]
+    return next((meta[key] for key in ("parentSessionId", "parent_session_id", "parent_thread_id")
+                 if isinstance(meta.get(key), str) and meta[key]), None)
+
+
+def _session(path, harness, origins, cutoff, now, reader, include_excerpts, directory_parent=None):
     is_claude = harness == claude_code.NAME
     session_id = os.path.basename(path).removesuffix(".zst").removesuffix(".jsonl")
+    if directory_parent:
+        session_id = session_id.removeprefix("agent-")
+    parents, children, task_calls = set(), set(), set()
+    aliases, launches, creations, watched = set(), set(), [], {}
     meta = {}
     timestamps, later = [], []
     template = first = ""
@@ -210,8 +236,11 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
     asked = False
     after_interrupt = False
     tools, files, commands = Counter(), Counter(), Counter()
+    inline = {"tools": Counter(), "files": Counter(), "commands": Counter()}
     interrupts = 0
     machine_opened = False
+    machine_session = bool(directory_parent)
+    injected_turns = 0
     for line in _rows(path, reader):
         if len(line) > MAX_ROW:
             continue
@@ -222,29 +251,61 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
         if not isinstance(row, dict):
             continue
         kind = row.get("type")
+        stamp = parse_ts(row.get("timestamp"))
         payload = row.get("message" if is_claude else "payload")
         payload = payload if isinstance(payload, dict) else {}
         content = payload.get("content")
         if is_claude:
-            if row.get("isSidechain"):
-                continue
-            if row.get("isNonInteractive"):
-                return "machine_started", None
-            if not meta and (row.get("cwd") or row.get("entrypoint")):
+            sidechain = row.get("isSidechain")
+            machine_session |= bool(row.get("isNonInteractive"))
+            if not meta and (not sidechain or directory_parent) and (row.get("cwd") or row.get("entrypoint")):
                 meta = row
-            session_id = row.get("sessionId") or session_id
-            user = kind == "user" and not row.get("isMeta")
+            if not directory_parent and not sidechain:
+                session_id = row.get("sessionId") or session_id
+            if parent := _parent_id(row):
+                parents.add(parent)
+            user = kind == "user" and not sidechain and not directory_parent
             if kind == "assistant" and payload.get("model") != "<synthetic>":
                 reply = _text(content).strip()
-                if reply:
+                if reply and not sidechain:
                     asked = reply.endswith("?")
                 for block in _objects(content):
                     if block.get("type") == "tool_use":
-                        asked |= block.get("name") == "AskUserQuestion"
-                        _tool(tools, files, commands, block.get("name"), block.get("input"))
+                        asked |= not sidechain and block.get("name") == "AskUserQuestion"
+                        if block.get("name") in ("Task", "Agent") and isinstance(block.get("id"), str):
+                            task_calls.add(block["id"])
+                        if isinstance(block.get("id"), str):
+                            watch = links.watched_call(block.get("name"), block.get("input"), row.get("cwd"))
+                            if watch:
+                                watched[block["id"]] = watch
+                        if sidechain and not directory_parent:
+                            _tool(inline["tools"], inline["files"], inline["commands"], block.get("name"), block.get("input"))
+                        else:
+                            _tool(tools, files, commands, block.get("name"), block.get("input"))
             if kind == "user":
+                for block in _objects(content):
+                    call_id = block.get("tool_use_id")
+                    if block.get("type") != "tool_result" or not isinstance(call_id, str) or block.get("is_error"):
+                        continue
+                    result = row.get("toolUseResult")
+                    if call_id in watched:
+                        category, value = watched.pop(call_id)
+                        if category == "launch":
+                            launches.update(links.launch_result(result))
+                            output = result.get("stdout") if isinstance(result, dict) else None
+                            launches.update(links.launch_result(output or _text(block.get("content"))))
+                        elif stamp is not None and isinstance(result, dict) and not result.get("interrupted"):
+                            creations.append((category, value, stamp))
+                    if call_id not in task_calls:
+                        continue
+                    if isinstance(result, dict) and isinstance(result.get("agentId"), str):
+                        children.add(result["agentId"])
+                    match = re.search(r"(?m)^agentId: ([a-zA-Z0-9_-]+) \(use |^agentId: ([a-zA-Z0-9_-]+) \(for resuming",
+                                      _text(block.get("content")))
+                    if match:
+                        children.add(match[1] or match[2])
                 refusals = sum(bool(INTERRUPT.match(block["content"])) for block in _objects(content)
-                               if block.get("type") == "tool_result" and isinstance(block.get("content"), str))
+                               if user and block.get("type") == "tool_result" and isinstance(block.get("content"), str))
                 interrupts += refusals
                 after_interrupt |= bool(refusals)
         else:
@@ -254,60 +315,92 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts):
                 session_id = meta.get("id") or meta.get("session_id") or session_id
                 source = meta.get("source")
                 if source == "exec" or isinstance(source, dict) and "subagent" in source:
-                    return "machine_started", None
+                    machine_session = True
+                if parent := _parent_id(meta):
+                    parents.add(parent)
             user = kind == "response_item" and item == "message" and payload.get("role") == "user"
             if kind == "response_item" and item == "message" and payload.get("role") == "assistant":
                 reply = _text(content).strip()
                 if reply:
                     asked = reply.endswith("?")
-            if kind == "response_item" and item in ("function_call", "custom_tool_call", "local_shell_call"):
+            if kind == "response_item" and item in ("function_call", "custom_tool_call", "local_shell_call",
+                                                     "web_search_call", "image_generation_call", "computer_call"):
                 asked |= payload.get("name") == "request_user_input"
-                _tool(tools, files, commands, payload.get("name") or item,
-                      payload.get("arguments") or payload.get("input") or payload.get("action"))
+                name = payload.get("name") or item
+                arguments = payload.get("arguments") or payload.get("input") or payload.get("action")
+                if isinstance(payload.get("call_id"), str):
+                    watch = links.watched_call(name, arguments, meta.get("cwd"))
+                    if watch:
+                        watched[payload["call_id"]] = watch
+                _tool(tools, files, commands, name, arguments)
+            if kind == "response_item" and item in ("function_call_output", "custom_tool_call_output"):
+                call_id = payload.get("call_id")
+                if isinstance(call_id, str) and call_id in watched:
+                    category, value = watched.pop(call_id)
+                    output = payload.get("output")
+                    if category == "launch":
+                        launches.update(links.launch_result(output))
+                        if isinstance(output, str):
+                            launches.update(links.launch_result(re.split(r"\n(?:Final output|Output):\s*\n", output)[-1]))
+                    elif stamp is not None and isinstance(output, str) and "Process exited with code 0" in output:
+                        creations.append((category, value, stamp))
             if kind == "event_msg" and item == "turn_aborted":
                 interrupts += 1
                 after_interrupt = True
         if user:
-            text = _typed(_text(content))
-            if INTERRUPT.match(text):
+            raw = _text(content)
+            if "=== TASK ===" in raw:
+                aliases.update(links.launch_aliases(raw))
+            text = _typed(raw)
+            origin = row.get("origin")
+            origin_kind = origin.get("kind") if isinstance(origin, dict) else origin
+            synthetic = (row.get("isMeta") or row.get("isInjected") or payload.get("isInjected")
+                         or isinstance(origin_kind, str) and origin_kind in INJECTED_ORIGINS)
+            injected = (synthetic or text.lower().startswith(INJECTED_PREFIXES) or MACHINE.match(text)
+                        or MACHINE_FIRST.search(text[:4000]) or MACHINE_ENVELOPE.search(text[:4000]))
+            if not synthetic and INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True
-            elif text and not text.startswith(INJECTED_PREFIXES):
-                if MACHINE.match(text) or MACHINE_FIRST.search(text[:4000]):
-                    # Written by a bot or orchestrator, not typed: a session it opened still counts
-                    # when the person types in it later.
-                    machine_opened |= not turns
+            elif injected or not text:
+                injected_turns += bool(raw.strip())
+                machine_opened |= bool(injected and raw.strip()) and not turns
+            else:
+                if not turns:
+                    template = _template(text)
+                    if include_excerpts:
+                        first = _short(text, 240)
                 else:
-                    if not turns:
-                        template = _template(text)
-                        if include_excerpts:
-                            first = _short(text, 240)
-                    else:
-                        redirected |= after_interrupt or _redirected(text, asked)
-                        if include_excerpts:
-                            later.append(_short(text, 80))
-                    turns += 1
-                    asked = after_interrupt = False
-        if user or kind in ("assistant", "response_item", "event_msg"):
-            stamp = parse_ts(row.get("timestamp"))
+                    redirected |= after_interrupt or _redirected(text, asked)
+                    if include_excerpts:
+                        later.append(_short(text, 80))
+                turns += 1
+                asked = after_interrupt = False
+        if (not is_claude or not sidechain or directory_parent) and (user or kind in ("assistant", "response_item", "event_msg")):
             if stamp is not None and stamp <= now:
                 timestamps.append(stamp)
     metadata = {key: meta[key] for key in ("cwd", "entrypoint", "originator") if isinstance(meta.get(key), str)}
     origin, _ = origins.tag(Call(harness, None, 0, "?", session_id=str(session_id), **metadata))
-    # Sessions in bots and automations count like any chat once the person types in them;
-    # sessions that agents or scripts start on their own never do.
-    if origin in ("workflow", "subagent", "codex/exec"):
-        return "machine_started", None
-    if not turns:
-        return ("machine_started" if machine_opened or origin.endswith(("/automation", "/bot"))
-                else "no_typed_text"), None
-    if not timestamps or max(timestamps) < cutoff:
-        return "outside_window", None
+    reason = None
+    if machine_session or parents or origin in ("workflow", "subagent", "codex/exec"):
+        reason = "machine_started"
+    elif not turns:
+        reason = "machine_started" if machine_opened or origin.endswith(("/automation", "/bot")) else "no_typed_text"
+    elif not timestamps or max(timestamps) < cutoff:
+        reason = "outside_window"
     times = sorted(set(timestamps))
     active = sum(min(ACTIVE_GAP_S, after - before) for before, after in zip(times, times[1:]))
     if len(later) > 4:
         later = [later[index * (len(later) - 1) // 3] for index in range(4)]
-    return None, {"id": str(session_id), "harness": harness, "end": times[-1], "turns": turns,
+    if directory_parent:
+        parents.add(directory_parent)
+    cwd = os.path.normpath(metadata["cwd"]) if "cwd" in metadata else None
+    git = meta.get("git")
+    branch = git.get("branch") if isinstance(git, dict) else meta.get("gitBranch")
+    return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
+                  "origin": origin, "injected_turns": injected_turns, "parents": parents, "children": children,
+                  "aliases": aliases, "launches": launches, "creations": creations, "cwd": cwd,
+                  "branch": branch if isinstance(branch, str) else None, "start": times[0] if times else None,
+                  "directory_parent": directory_parent, "inline": inline,
                   "template": template, "first": first, "later": later, "redirected": redirected,
                   "active_seconds": active, "interrupts": interrupts,
                   "tools": dict(tools), "files": dict(files), "commands": dict(commands)}
@@ -328,11 +421,80 @@ def _template(text):
     return re.sub(r"\s+", " ", normalized).strip()[:80]
 
 
+def _build(row):
+    return (any(row["files"].get(kind) for kind in ("code", "ui", "infra", "data"))
+            or bool(row["commands"].get("commit")) and set(row["files"]) != {"docs"})
+
+
+def _credit_children(found, records):
+    explicit, contextual = {}, {}
+    aliases, locations = {}, {}
+
+    def claim(target, child, parent, method):
+        if child != parent and child in records and parent in records:
+            target.setdefault(child, {}).setdefault(parent, set()).add(method)
+
+    for (harness, identifier), row in records.items():
+        key = harness, identifier
+        for alias in row["aliases"] | {identifier.lower()}:
+            aliases.setdefault(alias, set()).add(key)
+        if row["cwd"] and row["start"] is not None:
+            locations.setdefault(("worktree", row["cwd"]), []).append(key)
+            if row["branch"]:
+                locations.setdefault(("branch", (row["cwd"], row["branch"])), []).append(key)
+        for parent in row["parents"]:
+            claim(explicit, key, (harness, parent), "sidechain" if parent == row["directory_parent"] else "parent metadata")
+        for child in row["children"]:
+            claim(explicit, (harness, child), key, "task result")
+    for key, row in records.items():
+        for reference in row["launches"]:
+            matches = aliases.get(reference, ())
+            if len(matches) == 1:
+                child, = matches
+                claim(explicit, child, key, "spawn result")
+        for category, value, stamp in row["creations"]:
+            for child in locations.get((category, value), ()):
+                if records[child]["start"] >= stamp:
+                    claim(contextual, child, key, category)
+    linked = {}
+    for child, parents in {**contextual, **explicit}.items():
+        if len(parents) == 1:
+            (parent, methods), = parents.items()
+            linked.setdefault(parent, []).append((child, methods))
+            if child in explicit:
+                found.pop(child, None)
+    for key, row in found.items():
+        todo = list(linked.get(key, ()))
+        seen = {key}
+        edits = Counter(row["files"]) + row["inline"]["files"]
+        child_tools = Counter(row["inline"]["tools"])
+        builder_links = {"sidechain"} if _build(row["inline"]) else set()
+        while todo:
+            child, methods = todo.pop()
+            if child in seen:
+                continue
+            seen.add(child)
+            evidence = records[child]
+            edits.update(evidence["files"])
+            edits.update(evidence["inline"]["files"])
+            child_tools["edit"] += evidence["tools"].get("edit", 0) + evidence["inline"]["tools"].get("edit", 0)
+            if _build(evidence) or _build(evidence["inline"]):
+                builder_links.update(methods)
+                if evidence["commands"].get("commit") or evidence["inline"]["commands"].get("commit"):
+                    child_tools["shell"] += 1
+            todo.extend((grandchild, methods) for grandchild, _ in linked.get(child, ()))
+        row["linked_build"] = sorted(builder_links)
+        row["builder_gain"] = bool(builder_links) and not _build(row)
+        if any(child_tools.values()):
+            row["files"] = dict(edits)
+            row["tools"] = dict(Counter(row["tools"]) + child_tools)
+
+
 def collect(home, env, now, include_excerpts=True):
     cutoff = now - HISTORY_DAYS * 86400
     origins = Origins(str(home))
     stats = Counter()
-    found = {}
+    found, records = {}, {}
     reader = codex.zstd_reader()
     for harness in (claude_code, codex):
         paths = sorted(set(harness.list_files(home, env)), key=lambda path: (path.endswith(".zst"), path))
@@ -343,30 +505,38 @@ def collect(home, env, now, include_excerpts=True):
             if os.path.islink(path) or not any(real.is_relative_to(root) for root in allowed):
                 stats["linked_file"] += 1
                 continue
-            if {"subagents", "workflows"}.intersection(real.parts[:-1]):
+            directory_parent = (real.parent.parent.name if harness == claude_code and
+                                real.parent.name == "subagents" and real.name.startswith("agent-") else None)
+            if "workflows" in real.parts[:-1] or ("subagents" in real.parts[:-1] and not directory_parent):
                 stats["machine_started"] += 1
                 continue
             try:
                 if os.path.getmtime(path) < cutoff:
                     stats["outside_window"] += 1
                     continue
-                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader, include_excerpts)
+                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader,
+                                           include_excerpts, directory_parent)
             except (OSError, TypeError, ValueError, RecursionError):
                 stats["unreadable"] += 1
                 continue
+            key = (session["harness"], session["id"])
+            if key not in records or records[key]["end"] < session["end"]:
+                records[key] = session
             if reason:
                 stats[reason] += 1
                 continue
-            key = (session["harness"], session["id"])
             if key in found:
                 stats["duplicate"] += 1
                 if found[key]["end"] >= session["end"]:
                     continue
             found[key] = session
+    _credit_children(found, records)
     firsts = Counter(row["template"] for row in found.values())
     typed = []
     for row in found.values():
         template = row.pop("template")
+        for key in ("parents", "children", "aliases", "launches", "creations", "cwd", "branch", "start", "directory_parent", "inline"):
+            row.pop(key)
         if firsts[template] >= TEMPLATE_REPEATS:
             stats["repeated_template"] += 1
         else:
@@ -409,6 +579,7 @@ def digest(row):
     return {"turns": row["turns"], "minutes": round(row["active_seconds"] / 60, 1),
             "interruptions": row["interrupts"],
             "tools": row["tools"], "files": row["files"], "commands": row["commands"],
+            "linked_build": bool(row["linked_build"]),
             "first": row["first"], "later": row["later"]}
 
 
@@ -418,9 +589,8 @@ def length_label(row):
 
 def local_label(row):
     turns = row["turns"]
-    build = any(row["files"].get(kind) for kind in ("code", "ui", "infra", "data"))
-    build |= bool(row["commands"].get("commit")) and set(row["files"]) != {"docs"}
+    build = bool(row.get("linked_build")) or _build(row)
     pair = turns > 1
     steered = row["interrupts"] or row["redirected"]
-    return ("B" if build else "E") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (
+    return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (
         length_label(row))
