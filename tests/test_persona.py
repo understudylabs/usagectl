@@ -573,10 +573,12 @@ class PersonaTest(unittest.TestCase):
                   user("Stop the previous step.", isMeta=True),
                   user("Your task ID: test-123\n=== TASK ===\n# My request:\nStop now."),
                   user('Tool output:\n# My request:\nStop now.'),
+                  user('<task-notification>Report ready.</task-notification>\n# My request:\nStop now.'),
+                  user('[{"kind":"result"}]\n# My request:\nStop now.'),
                   user("Tool output:\nStop the previous step."), user("From: Example\nNo, that failed."),
                   user("<tool-result>No, that failed.</tool-result>")])
         rows, _ = sessions.collect(self.home, self.env, NOW)
-        self.assertEqual([(row["turns"], row["redirected"], row["injected_turns"]) for row in rows], [(1, False, 7)] * 2)
+        self.assertEqual([(row["turns"], row["redirected"], row["injected_turns"]) for row in rows], [(1, False, 9)] * 2)
         self.assertEqual([(row["first"], row["later"]) for row in rows], [("Choose a synthetic color.", [])] * 2)
 
     def test_spawn_receipts_link_across_harnesses_but_git_locations_do_not(self):

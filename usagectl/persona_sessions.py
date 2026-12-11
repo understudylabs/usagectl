@@ -50,7 +50,7 @@ INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
                      "Base directory for this skill", "This session is being continued", "[Image")
 INJECTED_PREFIXES = tuple(prefix.lower() for prefix in INJECTED_PREFIXES)
-MACHINE_FIRST = re.compile(r'(?im)(^\s*\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
+MACHINE_FIRST = re.compile(r'(?im)(^\s*(?:\[\s*)?\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
                            r'^\s*TASK[ _-]?ID\s*:|\byou are (?:a|an) (?:automated|dispatched)\b)')
 # Notes that tools write into the person's side of a chat at any point: a bracketed label first
@@ -60,6 +60,7 @@ MACHINE = re.compile(r"^\s*(?:\[[A-Za-z][^\]\n]{0,120}?[:;]\s|[─—–-]{2,}\s
                      r"|<([a-z]+)>.*</\1>\s*$)", re.IGNORECASE | re.DOTALL)
 MACHINE_ENVELOPE = re.compile(r"(?im)^(?:Your (?:coordinator|task ID|[\w-]+ session ID)\s*(?:is)?\s*:|"
                               r"=== TASK ===|<tool[_-](?:result|output)\b|(?:stdout|stderr|tool output):\s*$|"
+                              r"<(?:task-notification|command-(?:message|name|args)|local-command-\w+)\b|"
                               r"you are (?:an? )?(?:scheduled|automated)\b)")
 INJECTED_ORIGINS = {"system", "tool", "automation", "task-notification", "agent-notification"}
 # Codex Desktop puts attached files and response annotations first, then what was typed.
