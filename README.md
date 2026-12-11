@@ -858,10 +858,10 @@ name the rows that changed most since last week.
 
 ### What does 77% Builder mean?
 
-Persona samples up to 150 eligible sessions in the last 90 days. It ranks
-sessions by a stable hash of their harness and session ID, reserving one slot
-for each week with eligible sessions. The same eligible data and window select
-the same sessions on every run.
+Persona uniformly samples up to 150 eligible sessions across the last 90 days,
+taking the lowest stable hashes of each session's harness and ID. It does not
+reserve slots by week. The same eligible data and window select the same
+sessions on every run.
 
 The raw Builder share is the percentage of sampled sessions with recorded tool
 calls that led to code, interface, infrastructure or data changes or commits.

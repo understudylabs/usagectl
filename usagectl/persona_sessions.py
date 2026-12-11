@@ -17,7 +17,6 @@ from .traces import Call, parse_ts
 BATCH_SIZE = 30
 MAX_SESSIONS = 150
 HISTORY_DAYS = 90
-SAMPLE_WEEK_SECONDS = 7 * 86400
 TEMPLATE_REPEATS = 5
 MAX_ROW = 1024 * 1024
 TOOLS = {
@@ -69,18 +68,19 @@ REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
 INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
                        r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
+STOP_START = re.compile(r"^\W*(?:stop|undo|revert|annule(?:z)?|arr[êe]te(?:z)?)\b(?!-)", re.IGNORECASE)
 REDIRECT_START = re.compile(
-    r"^\W*(?:stop|undo|revert|hold on|wait|arr[êe]te(?:z)?|attends?|attendez|annule(?:z)?|"
+    r"^\W*(?:hold on|wait|attends?|attendez|"
     r"actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))|en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))|"
-    r"rather\b(?!\s+(?:than|good|nice)\b)|plutôt|"
+    r"rather(?=\s*[,!:—.])|plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b)|"
     r"wrong|faux|still not|toujours pas|try again|recommence|"
     r"(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|problème)|merci|thanks)\b)"
     r"\s*[,!:—.]\s*(?=\w))\b",
     re.IGNORECASE)
 REDIRECT = re.compile(
-    r"\b(?:not what i|i meant|doesn['’]?t work|still broken|rather than|why did you|go back|never mind|"
-    r"instead of|don['’]?t (?:do that|continue|proceed)|do not (?:do that|continue|proceed)|"
-    r"pas ce que|je voulais dire|[çc]a ne marche pas|[çc]a marche pas|toujours cass[ée]|au lieu de|"
+    r"\b(?:not what i|i meant|doesn['’]?t work|still broken|why did you|go back|never mind|"
+    r"don['’]?t (?:do that|continue|proceed)|do not (?:do that|continue|proceed)|"
+    r"pas ce que|je voulais dire|[çc]a ne marche pas|[çc]a marche pas|toujours cass[ée]|"
     r"pourquoi as-tu|pourquoi tu as|reviens en arri[èe]re|laisse tomber|ne fais pas [çc]a)\b", re.IGNORECASE)
 SHORT_ANSWER = re.compile(r"\W*(?:no(?:\W+thanks)?|non(?:\W+merci)?)\W*", re.IGNORECASE)
 REFUSAL = re.compile(r"^\W*(?:no|non)\s*[,!:—.]\s*(?:use|keep|leave|change|skip|stop|undo|"
@@ -176,7 +176,7 @@ def _has_commit(command, unwrap=True):
 
 def _redirected(text, asked):
     start = " ".join(text.split())[:REDIRECT_WINDOW]
-    if REDIRECT.search(start):
+    if STOP_START.search(start) or REDIRECT.search(start):
         return True
     return not asked and bool(REDIRECT_START.search(start) or SHORT_ANSWER.fullmatch(text) or REFUSAL.search(start))
 
@@ -299,8 +299,8 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                         watch, started = watched.pop(call_id)
                         output = result.get("stdout") if isinstance(result, dict) else None
                         output = output or _text(block.get("content"))
-                        if watch == "indirect shell":
-                            launches.extend((refs, paths, started) for refs, paths in links.bash_receipts(output) if refs)
+                        if watch == "filtered shell":
+                            launches.extend((refs, paths, started) for refs, paths in links.shell_receipts(output) if refs)
                             continue
                         refs, workspaces = links.launch_result(output)
                         if watch == "native":
@@ -353,10 +353,13 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                     output = payload.get("output") if links.successful(payload) else None
                     if isinstance(output, list):
                         output = _text(output)
-                    if watch == "shell":
+                    if watch != "native":
                         output = links.shell_output(output)
                     elif isinstance(output, str) and links.EXIT.search(output):
                         output = links.shell_output(output)
+                    if watch == "filtered shell":
+                        launches.extend((refs, paths, started) for refs, paths in links.shell_receipts(output) if refs)
+                        continue
                     refs, workspaces = links.launch_result(output)
                     if refs or workspaces:
                         launches.append((refs, workspaces, started))
@@ -378,7 +381,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                 aliases.update(links.launch_aliases(raw))
             if context_stripped and injected and not first_injected_prompt_seen and not INTERRUPT.match(raw):
                 first_injected_prompt_seen = True
-                prompt_ids, prompt_parents, prompt_sessions = links.prompt_links(context_stripped)
+                prompt_ids, prompt_parents, prompt_sessions = links.prompt_links(context_stripped, harness)
             if not synthetic and INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True
@@ -583,15 +586,7 @@ def sample(rows, limit=MAX_SESSIONS):
         digest = hashlib.sha256("\0".join(identity).encode()).digest()
         return digest, identity
 
-    ordered = sorted(rows, key=rank)
-    weeks, remainder = {}, []
-    for row in ordered:
-        week = row["end"] // SAMPLE_WEEK_SECONDS
-        if week in weeks:
-            remainder.append(row)
-        else:
-            weeks[week] = row
-    return (list(weeks.values()) + remainder)[:limit]
+    return sorted(rows, key=rank)[:limit]
 
 
 def _domain(match):

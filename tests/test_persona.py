@@ -43,7 +43,7 @@ def write_sessions(home, count):
     for index in range(count):
         word = chr(103 + index // 20) + chr(103 + index % 20)
         first = word + " Build a synthetic color picker. " + (UNTRUSTED if index == 0 else "")
-        later = "Use blue rather than the red option."
+        later = "Undo that change and use blue."
         stamp = NOW - 3600 - (index % 80) * 86400
         if index % 2:
             rows = [claude_user(first, entrypoint="sdk-ts"),
@@ -511,13 +511,17 @@ class PersonaTest(unittest.TestCase):
         self.assertLess(min(row["end"] for row in selected), NOW - 70 * 86400)
         self.assertGreater(max(row["end"] for row in selected), NOW - 7 * 86400)
 
-    def test_sampling_uses_stable_session_identity_and_keeps_weekly_coverage(self):
-        rows = [{"harness": harness, "id": str(index), "end": (60 + index % 13) * sessions.SAMPLE_WEEK_SECONDS}
-                for harness in ("codex", "claude_code") for index in range(120)]
+    def test_sampling_uses_only_the_lowest_stable_identity_hashes(self):
+        rows = [{"harness": harness, "id": str(index), "end": NOW}
+                for harness in ("codex", "claude_code") for index in range(500)]
+        rows.extend({"harness": "codex", "id": f"sparse-{index}", "end": NOW - index * 7 * 86400}
+                    for index in range(1, 13))
         selected = sessions.sample(rows)
         self.assertEqual(len(selected), 150)
         self.assertEqual(len({(row["harness"], row["id"]) for row in selected}), 150)
-        self.assertEqual({row["end"] for row in selected}, {row["end"] for row in rows})
+        ranked = sorted(rows, key=lambda row: hashlib.sha256(f'{row["harness"]}\0{row["id"]}'.encode()).digest())
+        self.assertEqual(selected, ranked[:150])
+        self.assertLess(len({row["end"] for row in selected}), len({row["end"] for row in rows}))
         self.assertEqual(selected, sessions.sample(list(reversed(rows))))
         retimed = [dict(row, end=row["end"] + index) for index, row in enumerate(rows)]
         self.assertEqual([(row["harness"], row["id"]) for row in selected],
@@ -655,8 +659,8 @@ class PersonaTest(unittest.TestCase):
                 ("variable", variable, "taskId={task} state=started terminal=term-example", False, None),
                 ("tail", variable + " | tail -n 20",
                  'Linked to item 12 (fixture)\ndispatchId={task} state=ready workspace="repo::{cwd}"\nNext: fixture', False, None),
-                ("script", 'ROOT=/example; printf ";"\n"$ROOT/bin/launcher" orchestration worker-start | tail -1',
-                 "Configuration updated.\ntaskId={task} state=ready terminal=term-example", False, None),
+                ("filtered", "agent launch | grep -F 'state=ready' | sed -n '1p' | cat",
+                 "taskId={task} state=ready terminal=term-example", False, None),
                 ("head", "agent launch | head -1", "taskId={task} state=ready terminal=term-example", False, 0),
                 ("partial", variable, "taskId={task} state=ready", False, None),
                 ("split", variable, "taskId={task} state=ready\nterminal=term-example", False, None),
@@ -692,16 +696,61 @@ class PersonaTest(unittest.TestCase):
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
                          {"variable": ["spawn result"], "head": ["spawn result"], "tail": ["launch workspace"],
-                          "script": ["spawn result"]})
+                          "filtered": ["spawn result"]})
 
-    def test_bash_receipts_keep_multiple_launches_separate(self):
+    def test_shell_receipt_provenance_in_both_harnesses(self):
+        claude = self.home / ".claude/projects/example"
+        codex = self.home / ".codex/sessions"
+        stamp = NOW - 1200
+        expected = {}
+        for harness in ("claude_code", "codex"):
+            for name, command, exit_code, allowed in (
+                    ("variable", '"$LAUNCHER" orchestration worker-start', 0, True),
+                    ("filters", "agent launch | head -n 8 | grep -F 'ready' | sed -n '/ready/p' | cat", 0, True),
+                    ("failed", "agent launch | tail -1", 1, False),
+                    ("skipped", "false && agent launch", 0, False),
+                    ("echoed", 'printf "%s\\n" \'{receipt}\'; false && agent launch; true', 0, False),
+                    ("replay", "cat prior.log; agent launch | head -1", 0, False),
+                    ("cat-file", "agent launch | cat prior.log", 0, False),
+                    ("grep-file", "agent launch | grep ready prior.log", 0, False),
+                    ("grep-expanded", "agent launch | grep $PATTERN", 0, False),
+                    ("grep-glob", "agent launch | grep *.log", 0, False),
+                    ("sed-read", "agent launch | sed -n 'r prior.log'", 0, False),
+                    ("subshell", "bash -c 'cat prior.log; agent launch'", 0, False),
+                    ("fallback", "agent launch || echo '{receipt}'", 0, False)):
+                parent = f"{harness}-{name}"
+                task = f"task-{parent}"
+                receipt = f"taskId={task} state=ready terminal=term-fixture"
+                command = command.format(receipt=receipt)
+                if harness == "claude_code":
+                    write(claude / f"{parent}.jsonl", [claude_user(f"Run the synthetic {name} fixture."),
+                          {"type": "assistant", "message": {"content": [
+                              {"type": "tool_use", "name": "Bash", "id": "call", "input": {"command": command}}]}},
+                          {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "call"}]},
+                           "toolUseResult": {"stdout": receipt, "exitCode": exit_code}}], stamp)
+                else:
+                    write(codex / f"{parent}.jsonl", [codex_user(f"Check the synthetic {name} fixture."),
+                          {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                               "call_id": "call", "arguments": {"cmd": command}}},
+                          {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                               "output": f"Process exited with code {exit_code}\nOutput:\n{receipt}"}}], stamp)
+                write(codex / f"child-{parent}.jsonl", [
+                    codex_user(f"Your task ID: {task}\n=== TASK ===\nEdit the fixture."),
+                    {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                         "input": "*** Add File: fixture.py"}}], stamp + 1)
+                if allowed:
+                    expected[parent] = ["spawn result"]
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}, expected)
+
+    def test_shell_receipts_keep_multiple_launches_separate(self):
         first = ('Linked to item 1 (fixture)\ndispatchId=dispatch-one state=ready workspace="repo::/example/one"'
                  '\nNext: fixture')
         second = ('Linked to item 2 (fixture)\ntaskId=task-two state=started workspace="repo::/example/two"'
                   '\nNext: fixture')
-        self.assertEqual(sessions.links.bash_receipts(first + "\n" + second),
+        self.assertEqual(sessions.links.shell_receipts(first + "\n" + second),
                          [({"dispatch-one"}, {"/example/one"}), ({"task-two"}, {"/example/two"})])
-        self.assertEqual(sessions.links.bash_receipts(first + "\n" + second.replace("started", "failed")), [])
+        self.assertEqual(sessions.links.shell_receipts(first + "\n" + second.replace("started", "failed")), [])
 
     def test_ambiguous_spawn_claims_do_not_credit_either_parent(self):
         base = self.home / ".codex/sessions"
@@ -723,9 +772,9 @@ class PersonaTest(unittest.TestCase):
         stamp = NOW - 1200
         tree = str(self.home / "space in workspace")
         for name, cwd, error, command in (
-                ("exact", tree, False, "set -e\ncd /tmp && CONTEXT=test agent session-start --name fixture"),
+                ("exact", tree, False, "CONTEXT=test agent session-start --name fixture"),
                 ("miss", tree + "/other", False, "agent session-start"),
-                ("ambiguous", tree + "/shared", False, "bash -lc 'agent session-start'"),
+                ("ambiguous", tree + "/shared", False, "agent session-start"),
                 ("error", tree + "/failed", True, "agent session-start"),
                 ("echo", tree + "/echo", False, 'echo ";" agent launch')):
             write(base / f"{name}.jsonl", [claude_user(f"Launch the synthetic {name} example."),
@@ -780,13 +829,23 @@ class PersonaTest(unittest.TestCase):
         write(claude / "shared-id.jsonl", [claude_user("Review the first fixture.")])
         write(codex / "shared-id.jsonl", [codex_user("Review the second fixture.")])
         write(claude / "other-id.jsonl", [claude_user("Review the third fixture.")])
+        write(codex / "qualified-id.jsonl", [codex_user("Review a qualified fixture.")])
+        write(codex / "mismatch-id.jsonl", [codex_user("Review a mismatched fixture.")])
+        write(codex / "conflict-id.jsonl", [codex_user("Review a conflicting fixture.")])
         edit = {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
                 "input": "*** Add File: fixture.py"}}
         write(codex / "child-one.jsonl", [codex_user("Parent session ID: shared-id"), edit])
         write(codex / "child-two.jsonl", [codex_user("Your coordinator's session ID is: other-id"), edit])
+        write(codex / "child-three.jsonl", [
+            codex_user("Your coordinator's Codex session ID is: codex_session_id:qualified-id"), edit])
+        write(codex / "child-four.jsonl", [
+            codex_user("Your coordinator's Claude Code session ID is: mismatch-id"), edit])
+        write(codex / "child-five.jsonl", [
+            codex_user("Your coordinator's Codex session ID is: claude_session_id:conflict-id"), edit])
         rows, _ = sessions.collect(self.home, self.env, NOW)
-        self.assertEqual([(row["harness"], row["id"], row["linked_build"]) for row in rows if row["builder_gain"]],
-                         [("codex", "shared-id", ["parent session prompt"])])
+        self.assertEqual({(row["harness"], row["id"]): row["linked_build"] for row in rows if row["builder_gain"]},
+                         {("codex", "shared-id"): ["parent session prompt"],
+                          ("codex", "qualified-id"): ["parent session prompt"]})
 
     def test_failed_shell_launch_cannot_claim_a_session(self):
         base = self.home / ".codex/sessions"
@@ -829,6 +888,13 @@ class PersonaTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(sessions._redirected(text, asked=True))
         self.assertTrue(sessions._redirected("Non, ce n’est pas ce que je voulais.", asked=True))
+        for text in ("Stop.", "Undo that edit.", "Revert the change.", "Annule.", "Arrête maintenant."):
+            with self.subTest(text=text):
+                self.assertTrue(sessions._redirected(text, asked=True))
+        for text in ("Use blue rather than red.", "Rather than JSON, use CSV.", "List YAML instead of JSON.",
+                     "Plutôt que du rouge, je préfère le bleu.", "Mets du bleu au lieu du rouge."):
+            with self.subTest(text=text):
+                self.assertFalse(sessions._redirected(text, asked=False))
 
     def test_context_blocks_around_typed_text_are_not_typed_text(self):
         folder = self.home / ".codex/sessions"
@@ -882,7 +948,7 @@ class PersonaTest(unittest.TestCase):
         projects = ".claude/projects/example"
         chat(f"{projects}/bot.jsonl", "[Helper: your other chats active in the last hour]",
              "[Your NOTES.md was updated; this replaces your earlier notes.]",
-             "Draft the synthetic release note.", "Use the shorter title instead of the long one.")
+             "Draft the synthetic release note.", "Undo the title change and use the shorter one.")
         chat(f"{projects}/link.jsonl", "[The synthetic guide](https://example.invalid) is out of date, fix it.")
         chat(f"{projects}/mention.jsonl", "<tool_context>Example (owner)</tool_context>Summarize the synthetic thread.")
         chat(f"{projects}/bot-only.jsonl", "[Helper: item 3 is waiting]",

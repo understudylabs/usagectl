@@ -14,8 +14,9 @@ PARENT_TASK_ID = re.compile(
     r"(?im)^(?:Your )?(?:parent|coordinator)(?:['’]s)?[ _-](?:task|dispatch)(?:[ _-]ID)?"
     r"[ \t]*(?:is[ \t]*)?[:=][ \t]*(\S+)")
 PARENT_SESSION_ID = re.compile(
-    r"(?im)^(?:Your )?(?:parent|coordinator)(?:['’]s)?[ _-]session[ _-]ID"
+    r"(?im)^(?:Your )?(?:parent|coordinator)(?:['’]s)?[ _-](?:(codex|claude(?:[ _-]code)?)[ _-])?session[ _-]ID"
     r"[ \t]*(?:is[ \t]*)?[:=][ \t]*(\S+)")
+SESSION_NAMESPACE = re.compile(r"(?i)^(codex|claude(?:_code)?)_session_id:(.+)$")
 WORKSPACE = re.compile(r'''Started[ \t]+workspace=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\r\n]+?))'''
                        r"(?:[ \t]+status=ready)?")
 FIELD = re.compile(r'([\w.]+)=("(?:\\.|[^"\\])*"|[^\s"=]+)')
@@ -26,12 +27,14 @@ SHELL_TOOLS = {"Bash", "exec_command", "shell", "local_shell_call", "terminal"}
 LAUNCH_COMMANDS = {("agent", "launch"), ("agent", "session-start"),
                    ("orca", "orchestration", "worker-start"), ("orca", "orchestration", "dispatch")}
 VARIABLE_EXECUTABLE = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?::-[\w./-]+)?\})(?:/[\w./-]+)?')
-OUTPUT_FILTER = re.compile(r'(?:head|tail)(?:[ \t]+(?:-\d+|-n[ \t]*[+-]?\d+|--lines=[+-]?\d+))?')
+LINE_COUNT = re.compile(r"(?:-\d+|-n[+-]?\d+|--lines=[+-]?\d+)")
+SED_PRINT = re.compile(r"(?:(?:\d+|\$)(?:,(?:\d+|\$))?|/[^/\\\r\n]+/)?p")
 EXECUTABLE_VARIABLE = object()
 SHELL_TOKEN = re.compile(r'''(?<![^\s;&|])\#[^\n]*|2>&1|2>/dev/null|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>`'"\\])+|'''
                          r'''[;&|<>]+|\n|[^ \t\r]''')
 SHELL_FRAGMENT = re.compile(r'''('[^']*')|("(?:\\.|[^"\\])*")|(\\.)|([^'"\\]+)''')
 SHELL_SUBSTITUTION = re.compile(r"\\.|\$\(|`")
+FILTER_EXPANSION = re.compile(r"[\{\}*?\[\]~$]")
 EXIT = re.compile(r"(?m)^Process exited with code (-?\d+)[ \t]*\r?$")
 OUTPUT = re.compile(r"(?m)^(?:Final output|Output):[ \t]*\r?\n")
 SHELL_HEADER = re.compile(r"(?m)^(?:(?:Chunk ID|Wall time|Original token count):[^\r\n]*\r?\n|"
@@ -55,13 +58,24 @@ def launch_aliases(text):
     return set()
 
 
-def prompt_links(text):
+def _parent_session(match, harness):
+    qualifier, value = match.groups()
+    if qualifier and ("codex" if qualifier.lower() == "codex" else "claude_code") != harness:
+        return None
+    if namespace := SESSION_NAMESPACE.fullmatch(value):
+        if ("codex" if namespace[1].lower() == "codex" else "claude_code") != harness:
+            return None
+        value = namespace[2]
+    return identifier(value)
+
+
+def prompt_links(text, harness):
     header, separator, _ = text.partition("=== TASK ===")
     own = {value for match in TASK_ID.finditer(header) if (value := identifier(match[1]))}
     parents = {value for match in PARENT_TASK_ID.finditer(header) if (value := identifier(match[1]))}
     if separator and own:
         own.update(match[1].lower() for match in DISPATCH_ARGUMENT.finditer(header))
-    sessions = {value for match in PARENT_SESSION_ID.finditer(header) if (value := identifier(match[1]))}
+    sessions = {value for match in PARENT_SESSION_ID.finditer(header) if (value := _parent_session(match, harness))}
     return own, parents, sessions
 
 
@@ -82,59 +96,78 @@ def _arguments(arguments):
     return arguments
 
 
-def _launch_command(command, unwrap=True, indirect=False):
-    piped = False
+def _output_filter(parts):
+    if not parts:
+        return False
+    name, *args = parts
+    if name in {"head", "tail"}:
+        return (not args or (len(args) == 1 and LINE_COUNT.fullmatch(args[0]))
+                or (len(args) == 2 and args[0] in {"-n", "--lines"} and re.fullmatch(r"[+-]?\d+", args[1])))
+    if name == "grep":
+        while args and args[0] in {"-E", "-F", "-i", "-v", "-x", "-e", "--"}:
+            if args.pop(0) in {"-e", "--"}:
+                return len(args) == 1
+        return len(args) == 1 and not args[0].startswith("-") and args[0] != ""
+    if name == "sed":
+        return len(args) == 2 and args[0] == "-n" and SED_PRINT.fullmatch(args[1])
+    return name == "cat" and args in ([], ["-"])
+
+
+def _launch_command(command):
+    filters = []
     if isinstance(command, str):
-        groups, parts, redirected = [], [], False
+        launch, parts, redirected = [], [], False
         try:
-            for match in SHELL_TOKEN.finditer(command):
-                token = match[0]
+            for token in SHELL_TOKEN.findall(command.strip()):
                 if token.startswith("#"):
                     continue
-                if token in {";", "&&", "\n"}:
-                    if parts:
-                        groups.append(parts)
-                        parts = []
+                if token == "|" and parts:
+                    if not launch:
+                        launch = parts
+                    else:
+                        filters.append(parts)
+                    parts = []
                     redirected = False
-                elif token in {"2>&1", "2>/dev/null"} and parts and not redirected:
+                elif token in {"2>&1", "2>/dev/null"} and parts and not launch and not redirected:
                     redirected = True
-                elif token == "|" and indirect and OUTPUT_FILTER.fullmatch(command[match.end():].strip()):
-                    piped = True
-                    break
-                elif redirected:
-                    return False
-                elif token[0] in ";&|<>`" or any(
+                elif redirected or token[0] in ";&|<>`\n" or any(
                         symbol[0] in ("$(", "`")
                         for fragment in SHELL_FRAGMENT.finditer(token) if not (fragment[1] or fragment[3])
                         for symbol in SHELL_SUBSTITUTION.finditer(fragment[0])):
-                    return False
+                    return None
                 else:
+                    if launch and any(FILTER_EXPANSION.search(fragment[0]) for fragment in SHELL_FRAGMENT.finditer(token)
+                                      if not (fragment[1] or fragment[3]) and
+                                      (not fragment[2] or "$" in fragment[0])):
+                        return None
                     variable = token[1:-1] if token.startswith('"') and token.endswith('"') else token
-                    parts.extend([EXECUTABLE_VARIABLE] if indirect and VARIABLE_EXECUTABLE.fullmatch(variable)
+                    parts.extend([EXECUTABLE_VARIABLE] if not launch and VARIABLE_EXECUTABLE.fullmatch(variable)
                                  else shlex.split(token))
         except ValueError:
-            return False
-        if not parts and groups:
-            parts = groups.pop()
-        if any(group[:1] != ["cd"] and group not in (["set", "-e"], ["set", "-euo", "pipefail"])
-               for group in groups):
-            return False
+            return None
+        if launch:
+            filters.append(parts)
+            parts = launch
+            if not all(_output_filter(stage) for stage in filters):
+                return None
     elif isinstance(command, list) and all(isinstance(part, str) for part in command):
         parts = command
     else:
-        return False
+        return None
     index = 0
     while index < len(parts) and isinstance(parts[index], str) and (
             parts[index] in {"env", "command", "exec"} or re.match(r"^[A-Za-z_]\w*=", parts[index])):
         index += 1
     if index == len(parts):
-        return False
+        return None
     if parts[index] is EXECUTABLE_VARIABLE:
-        return any(parts[index + 1:index + len(prefix)] == list(prefix[1:]) for prefix in LAUNCH_COMMANDS)
+        if any(parts[index + 1:index + len(prefix)] == list(prefix[1:]) for prefix in LAUNCH_COMMANDS):
+            return "filtered shell"
+        return None
     parts = [os.path.basename(parts[index]), *parts[index + 1:]]
-    if unwrap and not piped and parts[0] in {"sh", "bash", "zsh"} and len(parts) == 3 and parts[1] in {"-c", "-lc", "-cl"}:
-        return _launch_command(parts[2], False, indirect)
-    return any(tuple(parts[:len(prefix)]) == prefix for prefix in LAUNCH_COMMANDS)
+    if any(tuple(parts[:len(prefix)]) == prefix for prefix in LAUNCH_COMMANDS):
+        return "filtered shell" if filters else "shell"
+    return None
 
 
 def watched_call(name, arguments):
@@ -144,25 +177,7 @@ def watched_call(name, arguments):
         return None
     args = _arguments(arguments)
     command = (args.get("command") or args.get("cmd")) if isinstance(args, dict) else None
-    if _launch_command(command):
-        return "shell"
-    if name == "Bash" and _bash_launch(command):
-        return "indirect shell"
-    return None
-
-
-def _bash_launch(command):
-    if not isinstance(command, str):
-        return False
-    segments, start = [], 0
-    for match in SHELL_TOKEN.finditer(command):
-        if match[0] in {"<<", "<<<", "`"}:
-            return False
-        if match[0] in {";", "&&", "\n"} or match[0].startswith("#"):
-            segments.append(command[start:match.start()])
-            start = match.end()
-    segments.append(command[start:])
-    return any(_launch_command(segment, indirect=True) for segment in segments)
+    return _launch_command(command)
 
 
 def successful(result):
@@ -199,7 +214,7 @@ def _complete_receipt(fields):
     return set(), set()
 
 
-def bash_receipts(output):
+def shell_receipts(output):
     if not isinstance(output, str):
         return []
     text = output.strip()
