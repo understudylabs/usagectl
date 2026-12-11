@@ -153,8 +153,10 @@ def _text(content):
 
 def _file_type(path):
     normalized = path.lower().replace("\\", "/")
+    if TEMP_PATH.match(normalized):
+        return None
     filename = normalized.rsplit("/", 1)[-1]
-    if filename in LOCK_FILES or filename.endswith((".lock", ".lockfile")) or TEMP_PATH.match(normalized):
+    if filename in LOCK_FILES or filename.endswith((".lock", ".lockfile")):
         return "other"
     if filename in ("readme", "license", "changelog"):
         return "docs"
@@ -212,8 +214,7 @@ def _tool(counts, files, commands, name, arguments):
     kind = next((kind for kind, names in TOOLS.items() if name in names), "other")
     counts[kind] += 1
     if name == "apply_patch" and isinstance(arguments, str):
-        for path in PATCH_PATH.findall(arguments):
-            files[_file_type(path)] += 1
+        files.update(file_type for path in PATCH_PATH.findall(arguments) if (file_type := _file_type(path)) is not None)
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
@@ -222,8 +223,8 @@ def _tool(counts, files, commands, name, arguments):
     if not isinstance(arguments, dict):
         return
     path = arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("path")
-    if kind == "edit" and isinstance(path, str):
-        files[_file_type(path)] += 1
+    if kind == "edit" and isinstance(path, str) and (file_type := _file_type(path)) is not None:
+        files[file_type] += 1
     if kind == "shell":
         command = arguments.get("command") or arguments.get("cmd")
         commit = False
@@ -348,7 +349,7 @@ def _count_codex_actions(tools, files, commands, calls, outcomes, events, cwd):
         else:
             tools[kind] += 1
             if kind == "edit" and not failed:
-                files.update(_file_type(path) for path in dict.fromkeys(data))
+                files.update(file_type for path in dict.fromkeys(data) if (file_type := _file_type(path)) is not None)
 
     for index, (kind, data, identifier, failed) in enumerate(events):
         count(kind, data, failed)

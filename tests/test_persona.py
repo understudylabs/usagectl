@@ -1085,6 +1085,7 @@ class PersonaTest(unittest.TestCase):
             ("quoted", "echo 'git commit -m sample'", [], "E"),
             ("dry", "git commit --dry-run", [], "E"),
             ("docs", "git commit -m 'notes'", ["docs/example.rst", "guide.md"], "E"),
+            ("docs-with-temp", "git commit -m 'notes'", ["guide.md", "/tmp/scratch.md"], "E"),
             ("mixed", "git commit -m 'mixed'", ["guide.md", "palette.py"], "B"),
         ):
             with self.subTest(name=name):
@@ -1096,7 +1097,7 @@ class PersonaTest(unittest.TestCase):
                 row = next(row for row in rows if row["id"] == name)
                 self.assertEqual(sessions.local_label(row)[0], expected)
                 self.assertEqual(bool(row["commands"].get("commit")),
-                                 name in {"commit", "split-words", "chained", "shell", "docs", "mixed"})
+                                 name in {"commit", "split-words", "chained", "shell", "docs", "docs-with-temp", "mixed"})
 
     def codex_tool_session(self, *events):
         write(self.home / ".codex/sessions/example.jsonl", [
@@ -1212,7 +1213,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                           r"C:\Windows\Temp", r"D:\Users\Demo\AppData\Local\Temp",
                           r"C:\Documents and Settings\Demo\Local Settings\Temp"):
             with self.subTest(directory=directory):
-                self.assertEqual(sessions._file_type(directory + "/palette.mjs"), "other")
+                self.assertIsNone(sessions._file_type(directory + "/palette.mjs"))
         self.assertEqual(sessions._file_type("/example/project/tmp/palette.mjs"), "code")
         self.assertEqual(sessions._file_type("/tmp-project/palette.mjs"), "code")
 
