@@ -83,10 +83,14 @@ If no browser tool is available, tell the person to press Cmd+V there and wait
 for confirmation. Do not claim the card is visible without observing it.
 
 The LinkedIn command opens its composer with the post text and complete link
-prefilled. Wait for the card preview. If this URL stops opening the composer,
-retry the chosen command with `--linkedin-fallback`; that uses share-offsite
-and copies the post text for pasting. Inspect only this editor. If a card
-preview still does not appear, run:
+prefilled. Verify that the composer actually opened: LinkedIn can leave a new
+tab on the feed on its first load. With a browser tool, navigate that same tab
+to its complete prefilled URL once more after the page loads; this opens the
+composer without asking the person to click “Start a post” or paste a link.
+Wait for the card preview. If the composer still does not open, retry the
+chosen command with `--linkedin-fallback`; that uses share-offsite and copies
+the post text for pasting. Inspect only this editor. If a card preview still
+does not appear, run:
 
 ```sh
 uvx usagectl@0.3.0 persona copy-card --from AGENT
