@@ -25,7 +25,7 @@ LAUNCH_TOOLS = {"spawn_agent", "launch_agent", "start_agent"}
 SHELL_TOOLS = {"Bash", "exec_command", "shell", "local_shell_call", "terminal"}
 LAUNCH_COMMANDS = {("agent", "launch"), ("agent", "session-start"),
                    ("orca", "orchestration", "worker-start"), ("orca", "orchestration", "dispatch")}
-VARIABLE_EXECUTABLE = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})')
+VARIABLE_EXECUTABLE = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?::-[\w./-]+)?\})(?:/[\w./-]+)?')
 OUTPUT_FILTER = re.compile(r'(?:head|tail)(?:[ \t]+(?:-\d+|-n[ \t]*[+-]?\d+|--lines=[+-]?\d+))?')
 EXECUTABLE_VARIABLE = object()
 SHELL_TOKEN = re.compile(r'''2>&1|2>/dev/null|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>`'"\\])+|'''
@@ -37,6 +37,8 @@ OUTPUT = re.compile(r"(?m)^(?:Final output|Output):[ \t]*\r?\n")
 SHELL_HEADER = re.compile(r"(?m)^(?:(?:Chunk ID|Wall time|Original token count):[^\r\n]*\r?\n|"
                           r"Process exited with code 0[ \t]*\r?\n|[ \t]*\r?\n)+$")
 FAILED_STATUS = {"failed", "error", "cancelled", "canceled", "interrupted", "timed_out"}
+FAILED_OUTPUT = re.compile(r"(?i)\b(?:error|failed|failure|cancelled|canceled|interrupted|timed out|could not|unable to)\b")
+RECEIPT_FIELD = re.compile(r"\b(?:dispatchId|taskId|state|workspace|terminal)=")
 
 
 def identifier(value):
@@ -142,9 +144,23 @@ def watched_call(name, arguments):
     command = (args.get("command") or args.get("cmd")) if isinstance(args, dict) else None
     if _launch_command(command):
         return "shell"
-    if name == "Bash" and _launch_command(command, indirect=True):
+    if name == "Bash" and _bash_launch(command):
         return "indirect shell"
     return None
+
+
+def _bash_launch(command):
+    if not isinstance(command, str):
+        return False
+    segments, start = [], 0
+    for match in SHELL_TOKEN.finditer(command):
+        if match[0] in {"<<", "<<<", "`"}:
+            return False
+        if match[0] in {";", "&&", "\n"}:
+            segments.append(command[start:match.start()])
+            start = match.end()
+    segments.append(command[start:])
+    return any(_launch_command(segment, indirect=True) for segment in segments)
 
 
 def successful(result):
@@ -178,6 +194,33 @@ def _complete_receipt(fields):
     if refs and (cwd or terminal) and successful(fields) and fields.get("state") in ("ready", "started"):
         return refs, {cwd} if cwd else set()
     return set(), set()
+
+
+def bash_receipts(output):
+    if not isinstance(output, str):
+        return []
+    text = output.strip()
+    if text.startswith("{"):
+        return [launch_result(text, complete=True)]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    receipts, cursor = [], 0
+    while cursor < len(lines) and not lines[cursor].startswith(("dispatchId=", "taskId=", "Linked to item ")):
+        if FAILED_OUTPUT.search(lines[cursor]) or RECEIPT_FIELD.search(lines[cursor]):
+            return []
+        cursor += 1
+    while cursor < len(lines):
+        if re.match(r"^Linked to item \d+ ", lines[cursor]):
+            cursor += 1
+        if cursor == len(lines):
+            return []
+        refs, workspaces = _text_receipt(lines[cursor], complete=True)
+        if not refs:
+            return []
+        receipts.append((refs, workspaces))
+        cursor += 1
+        if cursor < len(lines) and lines[cursor].startswith("Next:"):
+            cursor += 1
+    return receipts
 
 
 def _text_receipt(text, complete):

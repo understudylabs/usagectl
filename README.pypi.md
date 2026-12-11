@@ -1119,7 +1119,8 @@ session records tool calls, Persona cannot assign an instrument.
 A raw share of 70%, compared with the provisional line at 35%,
 shows as **Builder 77%**. The percentage describes the strength of that side,
 not a percentile or the raw share. The four raw lines are 35% Builder, 55%
-Delegator, 15% Controller and 40% Marathoner.
+Delegator, 15% Controller and 40% Marathoner. Persona rounds each raw share to
+the nearest whole percent before comparing it with its line.
 
 Each scale places its line in the middle. The left half maps raw shares from
 0 to the line; the right half maps the line to 100. On the right, strength is

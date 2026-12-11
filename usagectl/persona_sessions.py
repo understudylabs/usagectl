@@ -299,7 +299,10 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                         watch, started = watched.pop(call_id)
                         output = result.get("stdout") if isinstance(result, dict) else None
                         output = output or _text(block.get("content"))
-                        refs, workspaces = links.launch_result(output, complete=watch == "indirect shell")
+                        if watch == "indirect shell":
+                            launches.extend((refs, paths, started) for refs, paths in links.bash_receipts(output) if refs)
+                            continue
+                        refs, workspaces = links.launch_result(output)
                         if watch == "native":
                             native_refs, native_workspaces = links.launch_result(result)
                             refs.update(native_refs)

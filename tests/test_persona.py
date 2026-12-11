@@ -650,11 +650,13 @@ class PersonaTest(unittest.TestCase):
     def test_indirect_bash_launch_requires_a_complete_success_receipt(self):
         base = self.home / ".claude/projects/example"
         codex = self.home / ".codex/sessions"
-        variable = '"${LAUNCHER}" orchestration worker-start --spec "Check; then report" 2>&1'
+        variable = '"${LAUNCHER:-launcher}" orchestration worker-start --spec "Check; then report" 2>&1'
         for name, command, receipt, error, exit_code in (
                 ("variable", variable, "taskId={task} state=started terminal=term-example", False, None),
                 ("tail", variable + " | tail -n 20",
                  'Linked to item 12 (fixture)\ndispatchId={task} state=ready workspace="repo::{cwd}"\nNext: fixture', False, None),
+                ("script", 'ROOT=/example; printf ";"\n"$ROOT/bin/launcher" orchestration worker-start | tail -1',
+                 "Configuration updated.\ntaskId={task} state=ready terminal=term-example", False, None),
                 ("head", "agent launch | head -1", "taskId={task} state=ready terminal=term-example", False, 0),
                 ("partial", variable, "taskId={task} state=ready", False, None),
                 ("split", variable, "taskId={task} state=ready\nterminal=term-example", False, None),
@@ -662,6 +664,7 @@ class PersonaTest(unittest.TestCase):
                 ("failure", variable, "Launch failed for {task}; state=ready terminal=term-example", False, None),
                 ("failed-state", variable, "taskId={task} state=failed terminal=term-example", False, None),
                 ("failure-footer", variable, "taskId={task} state=ready terminal=term-example\nLaunch failed", False, None),
+                ("failure-prelude", variable, "Launch failed\ntaskId={task} state=ready terminal=term-example", False, None),
                 ("error", variable, "taskId={task} state=ready terminal=term-example", True, None),
                 ("exit", variable, "taskId={task} state=ready terminal=term-example", False, 1),
                 ("quoted-argument", 'echo ";" "${LAUNCHER}" orchestration worker-start',
@@ -686,7 +689,17 @@ class PersonaTest(unittest.TestCase):
                      "input": "*** Add File: fixture.py"}}], stamp + 1)
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
-                         {"variable": ["spawn result"], "head": ["spawn result"], "tail": ["launch workspace"]})
+                         {"variable": ["spawn result"], "head": ["spawn result"], "tail": ["launch workspace"],
+                          "script": ["spawn result"]})
+
+    def test_bash_receipts_keep_multiple_launches_separate(self):
+        first = ('Linked to item 1 (fixture)\ndispatchId=dispatch-one state=ready workspace="repo::/example/one"'
+                 '\nNext: fixture')
+        second = ('Linked to item 2 (fixture)\ntaskId=task-two state=started workspace="repo::/example/two"'
+                  '\nNext: fixture')
+        self.assertEqual(sessions.links.bash_receipts(first + "\n" + second),
+                         [({"dispatch-one"}, {"/example/one"}), ({"task-two"}, {"/example/two"})])
+        self.assertEqual(sessions.links.bash_receipts(first + "\n" + second.replace("started", "failed")), [])
 
     def test_ambiguous_spawn_claims_do_not_credit_either_parent(self):
         base = self.home / ".codex/sessions"
