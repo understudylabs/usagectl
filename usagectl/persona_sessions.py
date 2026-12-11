@@ -229,7 +229,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     parents, children, task_calls = set(), set(), set()
     aliases, launches, receipts, creations, watched = set(), set(), [], [], {}
     prompt_ids, prompt_parents, launched_workspaces = set(), set(), []
-    first_prompt_seen = False
+    first_injected_prompt_seen = False
     meta = {}
     timestamps, later = [], []
     template = first = ""
@@ -371,10 +371,9 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             injected = (synthetic or text.lower().startswith(INJECTED_PREFIXES) or MACHINE.match(text)
                         or MACHINE_FIRST.search(text[:4000]) or MACHINE_ENVELOPE.search(text[:4000])
                         or links.TASK_ID.match(text) or links.PARENT_TASK_ID.match(text))
-            if text and not first_prompt_seen and not INTERRUPT.match(text):
-                first_prompt_seen = True
-                if injected:
-                    prompt_ids, prompt_parents = links.prompt_task_links(text)
+            if text and injected and not first_injected_prompt_seen and not INTERRUPT.match(text):
+                first_injected_prompt_seen = True
+                prompt_ids, prompt_parents = links.prompt_task_links(text)
             if not synthetic and INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True

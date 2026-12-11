@@ -624,7 +624,9 @@ class PersonaTest(unittest.TestCase):
                              ("unrelated", "Your task ID: task-child\n=== TASK ===\nParent task ID: task-unrelated"),
                              ("later", "Parent task ID: task-unrelated")):
             write(codex_base / f"{name}.jsonl", [
-                *([codex_user("Start a separate synthetic task.")] if name == "later" else []), codex_user(header),
+                *([codex_user("Start a separate synthetic session.")] if name == "beta" else []),
+                *([codex_user("Your task ID: task-separate\n=== TASK ===\nStart a separate task.")] if name == "later" else []),
+                codex_user(header),
                 {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
                      "input": "*** Add File: fixture.py"}}])
         rows, _ = sessions.collect(self.home, self.env, NOW)
