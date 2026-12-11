@@ -227,7 +227,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     if directory_parent:
         session_id = session_id.removeprefix("agent-")
     parents, children, task_calls = set(), set(), set()
-    aliases, launches, creations, watched = set(), set(), [], {}
+    aliases, launches, receipts, creations, watched = set(), set(), [], [], {}
     meta = {}
     timestamps, later = [], []
     template = first = ""
@@ -293,7 +293,9 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                         if category == "launch":
                             launches.update(links.launch_result(result))
                             output = result.get("stdout") if isinstance(result, dict) else None
-                            launches.update(links.launch_result(output or _text(block.get("content"))))
+                            output = output or _text(block.get("content"))
+                            launches.update(links.launch_result(output))
+                            receipts.append(links.receipt_ids(output))
                         elif stamp is not None and isinstance(result, dict) and not result.get("interrupted"):
                             creations.append((category, value, stamp))
                     if call_id not in task_calls:
@@ -338,10 +340,14 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                 if isinstance(call_id, str) and call_id in watched:
                     category, value = watched.pop(call_id)
                     output = payload.get("output")
+                    if isinstance(output, list):
+                        output = _text(output)
                     if category == "launch":
                         launches.update(links.launch_result(output))
                         if isinstance(output, str):
                             launches.update(links.launch_result(re.split(r"\n(?:Final output|Output):\s*\n", output)[-1]))
+                            if not re.search(r"(?m)^Process exited with code (?!0\b)\d+", output):
+                                receipts.append(links.receipt_ids(output))
                     elif stamp is not None and isinstance(output, str) and "Process exited with code 0" in output:
                         creations.append((category, value, stamp))
             if kind == "event_msg" and item == "turn_aborted":
@@ -398,7 +404,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     branch = git.get("branch") if isinstance(git, dict) else meta.get("gitBranch")
     return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
                   "origin": origin, "injected_turns": injected_turns, "parents": parents, "children": children,
-                  "aliases": aliases, "launches": launches, "creations": creations, "cwd": cwd,
+                  "aliases": aliases, "launches": launches, "receipts": receipts, "creations": creations, "cwd": cwd,
                   "branch": branch if isinstance(branch, str) else None, "start": times[0] if times else None,
                   "directory_parent": directory_parent, "inline": inline,
                   "template": template, "first": first, "later": later, "redirected": redirected,
@@ -428,7 +434,7 @@ def _build(row):
 
 def _credit_children(found, records):
     explicit, contextual = {}, {}
-    aliases, locations = {}, {}
+    aliases, envelope_aliases, locations = {}, {}, {}
 
     def claim(target, child, parent, method):
         if child != parent and child in records and parent in records:
@@ -438,6 +444,8 @@ def _credit_children(found, records):
         key = harness, identifier
         for alias in row["aliases"] | {identifier.lower()}:
             aliases.setdefault(alias, set()).add(key)
+        for alias in row["aliases"]:
+            envelope_aliases.setdefault(alias, set()).add(key)
         if row["cwd"] and row["start"] is not None:
             locations.setdefault(("worktree", row["cwd"]), []).append(key)
             if row["branch"]:
@@ -449,6 +457,11 @@ def _credit_children(found, records):
     for key, row in records.items():
         for reference in row["launches"]:
             matches = aliases.get(reference, ())
+            if len(matches) == 1:
+                child, = matches
+                claim(explicit, child, key, "spawn result")
+        for receipt in row["receipts"]:
+            matches = {child for reference in receipt for child in envelope_aliases.get(reference, ()) if child != key}
             if len(matches) == 1:
                 child, = matches
                 claim(explicit, child, key, "spawn result")
@@ -535,7 +548,8 @@ def collect(home, env, now, include_excerpts=True):
     typed = []
     for row in found.values():
         template = row.pop("template")
-        for key in ("parents", "children", "aliases", "launches", "creations", "cwd", "branch", "start", "directory_parent", "inline"):
+        for key in ("parents", "children", "aliases", "launches", "receipts", "creations", "cwd", "branch", "start",
+                    "directory_parent", "inline"):
             row.pop(key)
         if firsts[template] >= TEMPLATE_REPEATS:
             stats["repeated_template"] += 1

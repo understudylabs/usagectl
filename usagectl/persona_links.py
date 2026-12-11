@@ -10,6 +10,7 @@ LAUNCH_HEADER = re.compile(r"(?im)^Your (?:task ID|[\w-]+ session ID)\s*(?:is)?\
 LAUNCH_RECEIPT = re.compile(r"(?im)^\s*(?:task|dispatch|(?:agent )?session)(?: id)?\s*:\s*([^\s]+)\s*$")
 DISPATCH_ARGUMENT = re.compile(r"(?i)\B--dispatch-id\s+([a-z0-9_:-]{4,128})\b")
 IDENTIFIER = re.compile(r"[a-z0-9_:-]{4,128}", re.IGNORECASE)
+RECEIPT_ID = re.compile(r"(?<![a-z0-9_:-])[a-z0-9_:-]{10,128}(?![a-z0-9_:-])", re.IGNORECASE)
 LAUNCH = re.compile(r"(?:^|[-_])(?:spawn|launch|start)(?:$|[-_])")
 
 
@@ -100,3 +101,10 @@ def launch_result(result):
                 if value := identifier(obj.get(key)):
                     refs.add(value)
     return refs
+
+
+def receipt_ids(text):
+    if not isinstance(text, str):
+        return set()
+    return {token.lower() for token in RECEIPT_ID.findall(text[:65536])
+            if any(char.isdigit() for char in token) and any(char in "_:-" for char in token)}

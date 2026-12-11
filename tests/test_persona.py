@@ -548,19 +548,23 @@ class PersonaTest(unittest.TestCase):
                     "input": "*** Add File: fixture.py"}}], when)
 
         parent("launch", "agent launch --json", '{"result":{"taskId":"task-1234"}}')
+        parent("receipt", "agent launch", "Launch completed (task-23456789; waiting for its report).")
         parent("tree", "git worktree add -b new-tree ../added-tree")
         parent("branch", "git switch -c named-branch")
         parent("failed", "git switch -c failed-branch", error=True)
         parent("late", "git switch -c used-earlier")
         child("spawn-child", new_tree, "new-tree", stamp + 1,
               "Your task ID: task-1234\n=== TASK ===\nChange the fixture.", commit=True)
+        child("receipt-child", work, "", stamp + 1,
+              "Your task ID is: task-23456789\n=== TASK ===\nChange the fixture.")
         child("tree-child", new_tree, "new-tree", stamp + 1)
         child("branch-child", work, "named-branch", stamp + 1)
         child("failed-child", work, "failed-branch", stamp + 1)
         child("early-child", work, "used-earlier", stamp - 1)
         rows, _ = sessions.collect(self.home, self.env, NOW)
         gains = {row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}
-        self.assertEqual(gains, {"launch": ["spawn result"], "tree": ["worktree"], "branch": ["branch"]})
+        self.assertEqual(gains, {"launch": ["spawn result"], "receipt": ["spawn result"],
+                                 "tree": ["worktree"], "branch": ["branch"]})
 
     def test_ambiguous_spawn_claims_do_not_credit_either_parent(self):
         base = self.home / ".codex/sessions"
