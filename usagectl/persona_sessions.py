@@ -83,11 +83,11 @@ REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
 INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
                        r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
-STOP_START = re.compile(r"^\W*(?:(?:"
-    r"(?:stop|cancel|abort|halt|hold on|hang on|arr[êe]te[sz]?|stoppe|annule[sz]?)\b(?!-)|"
-    r"(?:undo|revert|roll ?back|put (?:it|that|this) back|remets|annule)\b|"
-    r"(?:(?:sorry|oops|ah)\W+)?(?:wrong|faux|incorrect|you (?:didn['’]?t|did not|forgot|missed|broke)|it should (?:be|have)|that should be|tu n['’]as pas|t['’]as pas)\b)"
-    r"(?!\s+(?:buttons?|words?|controller|condition|(?:password\s+)?messages?|signal|hook|handler|flag|icon|link|state|sign|sequence|possible)\b)|"
+STOP_START = re.compile(r"^\W*(?:"
+    r"(?:(?:stop|cancel|abort|halt)\b(?!-)|undo\b)(?!\s+(?:buttons?|words?|controller|condition|(?:password\s+)?messages?|signal|hook|handler|flag|icon|link|state|sign|sequence)\b)|"
+    r"(?:hold on|hang on|arr[êe]te[sz]?|stoppe|annule[sz]?)\b(?!-)|"
+    r"(?:revert|roll ?back|put (?:it|that|this) back|remets|annule)\b|"
+    r"(?:(?:sorry|oops|ah)\W+)?(?:wrong|faux|incorrect|you (?:didn['’]?t|did not|forgot|missed|broke)|it should (?:be(?!\s+possible\b)|have)|that should be|tu n['’]as pas|t['’]as pas)\b|"
     r"(?:(?:sorry|ah|oh|no|nah)\W+)?(?:i meant|i mean|to be clear|i['’]?m talking about|i was talking about|my question was|nah,? i['’]?m|nope,? i['’]?m|je parlais de)\b|"
     r"(?:(?:ok(?:ay)?|no|nah|please|pls|but|still|and|ah)\W+)?(?:don['’]?t|do not|never|ne)\s+(?:do (?!anything\b)|run|touch|change|commit|push|delete|remove|modify|edit|create|add|use|write|deploy|merge|install|rewrite|refactor|start|continue|proceed|implement|fais|touche|modifie|change|lance|pousse|supprime|ajoute|utilise)|"
     r"(?:still not|toujours pas|same (?:error|issue|problem)|m[êe]me (?:erreur|probl[èe]me))\b)", re.IGNORECASE)
