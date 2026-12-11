@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from tests.test_persona import NOW, Terminal, write_sessions
-from usagectl import __version__, cli, persona, persona_card as card, persona_publish as publisher, persona_social as social
+from usagectl import __version__, cli, persona, persona_publish as publisher, persona_social as social
 
 
 class PublishTest(unittest.TestCase):
@@ -21,8 +21,7 @@ class PublishTest(unittest.TestCase):
         self.home = Path(temporary.name)
         self.env = {"HOME": str(self.home)}
         write_sessions(self.home, 20)
-        with patch.object(card, "open_local"):
-            self.assertEqual(self.command("persona", stdin="yes\n", terminal=True)[0], 0)
+        self.assertEqual(self.command("persona", stdin="yes\n", terminal=True)[0], 0)
 
     def command(self, *args, stdin="", terminal=False):
         out, err = io.StringIO(), io.StringIO()
@@ -172,27 +171,33 @@ class PublishTest(unittest.TestCase):
         self.assertIsNone(publisher._NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere.example"))
 
     @patch.object(publisher, "build_opener")
+    def test_inconsistent_saved_type_cannot_be_published(self, opener):
+        _, preview, _ = self.command("persona", "publish", "--preview")
+        token = re.search(r"Preview receipt: (\w+)", preview)[1]
+        path = self.home / ".usagectl-persona/local/card.json"
+        result = json.loads(path.read_text())
+        result["type"] = "BPCM"
+        path.write_text(json.dumps(result))
+        for action in (("--preview",), ("--confirm", token)):
+            status, out, err = self.command("persona", "publish", *action)
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("type does not match its scores", err)
+        opener.assert_not_called()
+
+    @patch.object(publisher, "build_opener")
     def test_confirmation_is_bound_to_preview_and_is_one_time(self, opener):
         _, preview, _ = self.command("persona", "publish", "--name", " QA ", "--preview")
         token = re.search(r"Preview receipt: (\w+)", preview)[1]
         path = self.home / ".usagectl-persona/local/card.json"
         original = path.read_text()
-        profile = json.loads(original)
-        profile["type"] = "BPCM"
-        path.write_text(json.dumps(profile))
+        changed = json.loads(original)
+        changed["shares"][0][0] = 19
+        path.write_text(json.dumps(changed))
         result = self.command("persona", "publish", "--name", "QA", "--confirm", token)
         self.assertEqual(result[0], 1)
         self.assertIn("changed", result[2])
         opener.assert_not_called()
         path.write_text(original)
-        scores_path = self.home / ".usagectl-persona/local/scores.json"
-        original_scores = scores_path.read_text()
-        scores = json.loads(original_scores)
-        scores["scores_by_method"][card.REFERENCE_METHOD][0] = 70
-        scores_path.write_text(json.dumps(scores))
-        self.assertEqual(self.command("persona", "publish", "--name", "QA", "--confirm", token)[0], 1)
-        opener.assert_not_called()
-        scores_path.write_text(original_scores)
         response = opener.return_value.open.return_value.__enter__.return_value
         response.read.return_value = json.dumps({"id": "consent-card", "url": social.SHARE_BASE + "/p/consent-card",
                                                "delete_token": "made-up-delete-token-for-tests"}).encode()

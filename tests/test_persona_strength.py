@@ -1,9 +1,11 @@
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 from usagectl import persona_card as card
 
 
+@patch.object(card, "LINES", (35, 55, 15, 40))
 class StrengthTest(unittest.TestCase):
     def test_site_examples_and_rounding(self):
         self.assertEqual(card.score_lines([70, 20, 30, 80]),

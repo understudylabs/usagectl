@@ -2,19 +2,14 @@
 
 import html
 import json
-import os
-import shutil
-import subprocess
-import sys
 import re
 from pathlib import Path
 
 DATA = Path(__file__).parent / "data"
-METHOD = "instrument-agent-v2"
-REFERENCE_METHOD = "instrument-local-v2"
+METHOD = "instrument-local-v3"
 AXES = (("B", "Builder", "E", "Explorer"), ("D", "Delegator", "P", "Pair"),
         ("C", "Controller", "F", "Free spirit"), ("M", "Marathoner", "S", "Sprinter"))
-PROVISIONAL_HAND_SET_LINES = dict.fromkeys((METHOD, REFERENCE_METHOD), (35, 55, 15, 40))
+LINES = (35, 55, 15, 40)
 WIDTH, HEIGHT = 400, 590
 TYPES = {
     "BDCS": ("Snare Drum", "Sets a crisp, steady beat and keeps every agent marching in step."),
@@ -42,61 +37,22 @@ ART_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 ART_SHADOW = re.compile(r'<ellipse cx="200" cy="262"[^>]*/>')
 
 
-def assess(labels):
-    """Equal weight per eligible session, rounded to the nearest integer."""
-    scores = []
-    for index, axis in enumerate(AXES):
-        eligible = [code[index] for code in labels if code[index] in (axis[0], axis[2])]
-        scores.append((200 * eligible.count(axis[0]) + len(eligible)) // (2 * len(eligible))
-                      if eligible else None if index == 0 else 0)
-    return scores
+def shares(labels):
+    counts = [[0, 0] for _ in AXES]
+    for label in labels:
+        for (first, _, second, _), letter, pair in zip(AXES, label, counts):
+            pair[0] += letter == first
+            pair[1] += letter in (first, second)
+    return counts
 
 
-def reference():
-    return json.loads((DATA / "persona-reference.json").read_text(encoding="utf-8"))
+def percentages(shares):
+    return [(200 * count + total) // (2 * total) if total else None for count, total in shares]
 
 
-def _bands(scores, summary):
-    count = summary["count"]
-    buckets = summary["buckets"]
-    if count < 10 or summary["method"] != REFERENCE_METHOD:
-        return None
-    if len(buckets) != len(AXES) or any(len(axis) != 4 or any(type(n) is not int or n < 0 for n in axis)
-                                       or sum(axis) != count for axis in buckets):
-        raise ValueError("Invalid reference summary")
-    bands = []
-    for score, axis in zip(scores, buckets):
-        bucket = min(score // 25, 3)
-        below = sum(axis[:bucket])
-        through = below + axis[bucket]
-        bands.append([25 * (4 * below // count), 25 * ((4 * through + count - 1) // count)])
-    return bands
-
-
-def profile(scores, summary, method=REFERENCE_METHOD, local_scores=None):
-    bands = _bands(scores if local_scores is None else local_scores, summary)
-    code = "".join(axis[0] if score >= line else axis[2]
-                   for axis, score, line in zip(AXES, scores, PROVISIONAL_HAND_SET_LINES[method]))
-    return _profile(code, method, bands)
-
-
-def _profile(code, method, bands):
-    name, tagline = TYPES[code]
-    details = []
-    for index, (axis, letter) in enumerate(zip(AXES, code)):
-        item = {"left": axis[3], "right": axis[1], "side": axis[1] if letter == axis[0] else axis[3]}
-        if bands:
-            item["reference_band"] = bands[index]
-        details.append(item)
-    return {"method": method, "reference_method": REFERENCE_METHOD, "type": code, "instrument": name,
-            "section": FAMILIES[code[:2]], "tagline": tagline, "provisional": bands is None, "axes": details}
-
-
-def band_text(item):
-    if "reference_band" not in item:
-        return ""
-    low, high = item["reference_band"]
-    return f"Local rank {low}%" if low == high else f"Local rank {low}–{high}%"
+def type_for(scores):
+    return "".join(axis[0] if score is not None and score >= line else axis[2]
+                   for axis, score, line in zip(AXES, validate_scores(scores), LINES))
 
 
 def validate_scores(scores):
@@ -110,7 +66,7 @@ def validate_scores(scores):
 def score_display(index, share):
     if share is None:
         return "Controller: not enough to measure"
-    line = PROVISIONAL_HAND_SET_LINES[REFERENCE_METHOD][index]
+    line = LINES[index]
     right = share >= line
     distance, span = (share - line, 100 - line) if right else (line - share, line)
     strength = 50 + (100 * distance + span) // (2 * span)
@@ -139,19 +95,19 @@ def _outline(lines, glyphs):
     return "".join(groups)
 
 
-def _scale_x(index, score, lines=None):
-    line = (lines or PROVISIONAL_HAND_SET_LINES[REFERENCE_METHOD])[index]
+def _scale_x(index, score):
+    line = LINES[index]
     position = .5 * score / line if score < line else .5 + .5 * (score - line) / (100 - line)
     return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * position
 
 
-def _scales(lines, scores, ink):
+def _scales(scores, ink):
     rows = []
-    for index, (line, score) in enumerate(zip(lines, scores)):
+    for index, (line, score) in enumerate(zip(LINES, scores)):
         row = SCALE_TOP + SCALE_STEP * index
         limit = (SCALE_LEFT + SCALE_RIGHT) / 2
         dot = "" if score is None else (
-            f'<circle cx="{_scale_x(index, score, lines):g}" cy="{row:g}" r="4.5" fill="{ink}"/>')
+            f'<circle cx="{_scale_x(index, score):g}" cy="{row:g}" r="4.5" fill="{ink}"/>')
         left, right = SCALE_LABELS[index]
         caption = score_display(index, score) if score is not None or any(s is not None for s in scores) else ""
         rule = caption if score is None and caption else f"{right} from {line}% of sessions"
@@ -166,7 +122,7 @@ def _scales(lines, scores, ink):
     return "".join(rows)
 
 
-def svg(code, *, scores=None, method=REFERENCE_METHOD, personal=True, data=None):
+def svg(code, *, scores=None, personal=True, data=None):
     if data is None:
         data = json.loads((DATA / "persona-card-design.json").read_text(encoding="utf-8"))
     name, tagline = TYPES[code]
@@ -181,7 +137,7 @@ def svg(code, *, scores=None, method=REFERENCE_METHOD, personal=True, data=None)
     footer = ""
     if personal:
         scores = (None,) * len(AXES) if scores is None else scores
-        footer = _scales(PROVISIONAL_HAND_SET_LINES[method], scores, ink)
+        footer = _scales(scores, ink)
         description += " Scales: " + "; ".join(f"{left} to {right}" for left, right in SCALE_LABELS) + "."
         if scores[2] is None and any(score is not None for score in scores):
             description += " No Controller or Free spirit evidence."
@@ -209,17 +165,3 @@ def png_path(code):
 
 def png(code):
     return png_path(code).read_bytes()
-
-
-def open_local(path, env):
-    try:
-        if os.name == "nt":
-            os.startfile(str(path))
-        elif sys.platform == "darwin":
-            subprocess.Popen(["/usr/bin/open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"):
-            command = shutil.which("xdg-open", path=env.get("PATH", os.defpath))
-            if command:
-                subprocess.Popen([command, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        pass

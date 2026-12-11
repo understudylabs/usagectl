@@ -1,21 +1,17 @@
-"""Private typed-session detection and redaction for Persona only."""
+"""Private typed-session detection and activity scoring for Persona only."""
 
-import hashlib
 import json
 import os
 import re
 import shlex
 from collections import Counter, deque
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from . import persona_links as links
 from .attribution import ACTIVE_GAP_S, Origins
 from .harnesses import claude_code, codex
 from .traces import Call, parse_ts
 
-BATCH_SIZE = 30
-MAX_SESSIONS = 150
 HISTORY_DAYS = 90
 TEMPLATE_REPEATS = 5
 MAX_ROW = 1024 * 1024
@@ -86,33 +82,29 @@ REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
 INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
                        r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
-STOP_START = re.compile(r"^\W*(?:stop|undo|revert|annule(?:z)?|arr[êe]te(?:z)?)\b(?!-)", re.IGNORECASE)
-REDIRECT_START = re.compile(
-    r"^\W*(?:hold on|wait|attends?|attendez|"
-    r"actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))|en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))|"
-    r"rather(?=\s*[,!:—.])|plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b)|"
-    r"wrong|faux|still not|toujours pas|try again|recommence|"
+STOP_OPENERS = (r"stop", r"undo", r"revert", r"annule(?:z)?", r"arr[êe]te(?:z)?")
+CORRECTIONS = (
+    r"not what i", r"i meant", r"doesn['’]?t work", r"still broken", r"why did you", r"go back", r"never mind",
+    r"don['’]?t (?:do that|continue|proceed)", r"do not (?:do that|continue|proceed)", r"pas ce que",
+    r"je voulais dire", r"[çc]a ne marche pas", r"[çc]a marche pas", r"toujours cass[ée]", r"pourquoi as-tu",
+    r"pourquoi tu as", r"reviens en arri[èe]re", r"laisse tomber", r"ne fais pas [çc]a",
+)
+UNPROMPTED_OPENERS = (
+    r"hold on", r"wait", r"attends?", r"attendez", r"actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))",
+    r"en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))", r"rather(?=\s*[,!:—.])",
+    r"plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b)", r"wrong", r"faux", r"still not",
+    r"toujours pas", r"try again", r"recommence",
     r"(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|problème)|merci|thanks)\b)"
-    r"\s*[,!:—.]\s*(?=\w))\b",
-    re.IGNORECASE)
-REDIRECT = re.compile(
-    r"\b(?:not what i|i meant|doesn['’]?t work|still broken|why did you|go back|never mind|"
-    r"don['’]?t (?:do that|continue|proceed)|do not (?:do that|continue|proceed)|"
-    r"pas ce que|je voulais dire|[çc]a ne marche pas|[çc]a marche pas|toujours cass[ée]|"
-    r"pourquoi as-tu|pourquoi tu as|reviens en arri[èe]re|laisse tomber|ne fais pas [çc]a)\b", re.IGNORECASE)
-SHORT_ANSWER = re.compile(r"\W*(?:no(?:\W+thanks)?|non(?:\W+merci)?)\W*", re.IGNORECASE)
-REFUSAL = re.compile(r"^\W*(?:no|non)\s*[,!:—.]\s*(?:use|keep|leave|change|skip|stop|undo|"
-                     r"utilise|garde|laisse|change|ignore|arr[êe]te|annule)\b", re.IGNORECASE)
-URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>\"'`]+")
-SECRET = re.compile(r"(?ix) -----BEGIN[^\n]*PRIVATE\ KEY-----.*?(?:-----END[^\n]*PRIVATE\ KEY-----|\Z)"
-                    r"|\b(?:sk-(?:ant-|proj-)?|sk_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA|ASIA|rk_live_|"
-                    r"npm_|pypi-|hf_|glpat-|ya29\.)"
-                    r"[a-z0-9_-]{8,}|\beyJ[a-z0-9_-]+\.[a-z0-9_-]+(?:\.[a-z0-9_-]+)?"
-                    r"|\b(?:bearer\s+|(?:[\w-]*(?:token|secret|password|api[_-]?key))\s*[:=]\s*[\"']?)"
-                    r"[a-z0-9_./+=-]{6,}|(?<![\w-])[a-z\d_+=/-]{40,}(?![\w-])", re.DOTALL)
-EMAIL = re.compile(r"[\w.+%-]+@[\w.-]+\.[a-zA-Z]{2,}")
-USER_PATH = re.compile(r"(?i)(?:/(?:Users|home)/|[a-z]:[\\/]Users[\\/]|%2f(?:users|home)%2f|(?:/mnt/[a-z]/Users/))"
-                       r"[^/\\\s\"'`<>]+")
+    r"\s*[,!:—.]\s*(?=\w)",
+)
+UNPROMPTED_REFUSALS = (r"no(?:\W+thanks)?", r"non(?:\W+merci)?")
+REFUSAL_ACTIONS = (r"use", r"keep", r"leave", r"change", r"skip", r"stop", r"undo", r"utilise", r"garde",
+                   r"laisse", r"ignore", r"arr[êe]te", r"annule")
+STOP_START = re.compile(r"^\W*(?:" + "|".join(STOP_OPENERS) + r")\b(?!-)", re.IGNORECASE)
+REDIRECT = re.compile(r"\b(?:" + "|".join(CORRECTIONS) + r")\b", re.IGNORECASE)
+REDIRECT_START = re.compile(r"^\W*(?:" + "|".join(UNPROMPTED_OPENERS) + r")\b", re.IGNORECASE)
+SHORT_ANSWER = re.compile(r"\W*(?:" + "|".join(UNPROMPTED_REFUSALS) + r")\W*", re.IGNORECASE)
+REFUSAL = re.compile(r"^\W*(?:no|non)\s*[,!:—.]\s*(?:" + "|".join(REFUSAL_ACTIONS) + r")\b", re.IGNORECASE)
 
 
 def roots(home, env):
@@ -387,7 +379,7 @@ def _parent_id(meta):
                  if isinstance(meta.get(key), str) and meta[key]), None)
 
 
-def _session(path, harness, origins, cutoff, now, reader, include_excerpts, directory_parent=None):
+def _session(path, harness, origins, cutoff, now, reader, directory_parent=None):
     is_claude = harness == claude_code.NAME
     session_id = os.path.basename(path).removesuffix(".zst").removesuffix(".jsonl")
     if directory_parent:
@@ -397,8 +389,8 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     prompt_ids, prompt_parents, prompt_sessions = set(), set(), set()
     first_injected_prompt_seen = False
     meta = {}
-    timestamps, later = [], []
-    template = first = ""
+    timestamps = []
+    template = ""
     turns = 0
     redirected = False
     asked = False
@@ -577,12 +569,8 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             else:
                 if not turns:
                     template = _template(text)
-                    if include_excerpts:
-                        first = _short(text, 240)
                 else:
                     redirected |= after_interrupt or _redirected(text, asked)
-                    if include_excerpts:
-                        later.append(_short(text, 80))
                 turns += 1
                 asked = after_interrupt = False
         if (not is_claude or not sidechain or directory_parent) and (user or kind in ("assistant", "response_item", "event_msg")):
@@ -600,8 +588,6 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
         reason = "outside_window"
     times = sorted(set(timestamps))
     active = sum(min(ACTIVE_GAP_S, after - before) for before, after in zip(times, times[1:]))
-    if len(later) > 4:
-        later = [later[index * (len(later) - 1) // 3] for index in range(4)]
     if directory_parent:
         parents.add(directory_parent)
     return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
@@ -611,7 +597,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                   "prompt_ids": prompt_ids, "prompt_parents": prompt_parents, "prompt_sessions": prompt_sessions,
                   "start": times[0] if times else None,
                   "directory_parent": directory_parent, "inline": inline,
-                  "template": template, "first": first, "later": later, "redirected": redirected,
+                  "template": template, "redirected": redirected,
                   "active_seconds": active, "interrupts": interrupts,
                   "tools": dict(tools), "files": dict(files), "commands": dict(commands)}
 
@@ -711,7 +697,7 @@ def _credit_children(found, records):
         row["builder_gain"] = bool(builder_links) and not _build(row)
 
 
-def collect(home, env, now, include_excerpts=True):
+def collect(home, env, now):
     cutoff = now - HISTORY_DAYS * 86400
     origins = Origins(str(home))
     stats = Counter()
@@ -735,8 +721,7 @@ def collect(home, env, now, include_excerpts=True):
                 if os.path.getmtime(path) < cutoff:
                     stats["outside_window"] += 1
                     continue
-                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader,
-                                           include_excerpts, directory_parent)
+                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader, directory_parent)
             except (OSError, TypeError, ValueError, RecursionError):
                 stats["unreadable"] += 1
                 continue
@@ -767,53 +752,13 @@ def collect(home, env, now, include_excerpts=True):
     return typed, stats
 
 
-def sample(rows, limit=MAX_SESSIONS):
-    def rank(row):
-        identity = (row["harness"], row["id"])
-        digest = hashlib.sha256("\0".join(identity).encode()).digest()
-        return digest, identity
-
-    return sorted(rows, key=rank)[:limit]
-
-
-def _domain(match):
-    value = match[0]
-    try:
-        host = urlsplit(value if "://" in value else "//" + value).hostname
-    except ValueError:
-        host = None
-    if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host) and not SECRET.search(host):
-        return "[link: " + host + "]"
-    return "[link]"
-
-
-def redact(text):
-    text = URL.sub(_domain, text)
-    text = SECRET.sub("[secret]", text)
-    return USER_PATH.sub("~", EMAIL.sub("[email]", text))
-
-
-def _short(text, size):
-    text = " ".join(redact(text).split())
-    if len(text) <= size:
-        return text
-    return text[:size // 2] + " … " + text[-(size - size // 2 - 3):]
-
-
-def digest(row):
-    return {"turns": row["turns"], "minutes": round(row["active_seconds"] / 60, 1),
-            "interruptions": row["interrupts"],
-            "tools": row["tools"], "files": row["files"], "commands": row["commands"],
-            "first": row["first"], "later": row["later"]}
-
-
 def length_label(row):
     return "M" if row["active_seconds"] >= 600 or row["turns"] >= 8 else "S"
 
 
-def local_label(row, *, include_linked=True):
+def local_label(row):
     turns = row["turns"]
-    build = (include_linked and bool(row.get("linked_build"))) or _build(row)
+    build = bool(row.get("linked_build")) or _build(row)
     pair = turns > 1
     steered = row["interrupts"] or row["redirected"]
     return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (
