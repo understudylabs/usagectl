@@ -669,6 +669,8 @@ class PersonaTest(unittest.TestCase):
                 ("exit", variable, "taskId={task} state=ready terminal=term-example", False, 1),
                 ("quoted-argument", 'echo ";" "${LAUNCHER}" orchestration worker-start',
                  "taskId={task} state=ready terminal=term-example", False, None),
+                ("comment", 'echo fixture # note && "$LAUNCHER" orchestration worker-start',
+                 "taskId={task} state=ready terminal=term-example", False, None),
                 ("ordinary-pipe", "echo orchestration worker-start | tail -n 1",
                  "taskId={task} state=ready terminal=term-example", False, None)):
             stamp = NOW - 1200

@@ -28,7 +28,7 @@ LAUNCH_COMMANDS = {("agent", "launch"), ("agent", "session-start"),
 VARIABLE_EXECUTABLE = re.compile(r'\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?::-[\w./-]+)?\})(?:/[\w./-]+)?')
 OUTPUT_FILTER = re.compile(r'(?:head|tail)(?:[ \t]+(?:-\d+|-n[ \t]*[+-]?\d+|--lines=[+-]?\d+))?')
 EXECUTABLE_VARIABLE = object()
-SHELL_TOKEN = re.compile(r'''2>&1|2>/dev/null|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>`'"\\])+|'''
+SHELL_TOKEN = re.compile(r'''(?<![^\s;&|])\#[^\n]*|2>&1|2>/dev/null|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>`'"\\])+|'''
                          r'''[;&|<>]+|\n|[^ \t\r]''')
 SHELL_FRAGMENT = re.compile(r'''('[^']*')|("(?:\\.|[^"\\])*")|(\\.)|([^'"\\]+)''')
 SHELL_SUBSTITUTION = re.compile(r"\\.|\$\(|`")
@@ -89,6 +89,8 @@ def _launch_command(command, unwrap=True, indirect=False):
         try:
             for match in SHELL_TOKEN.finditer(command):
                 token = match[0]
+                if token.startswith("#"):
+                    continue
                 if token in {";", "&&", "\n"}:
                     if parts:
                         groups.append(parts)
@@ -156,7 +158,7 @@ def _bash_launch(command):
     for match in SHELL_TOKEN.finditer(command):
         if match[0] in {"<<", "<<<", "`"}:
             return False
-        if match[0] in {";", "&&", "\n"}:
+        if match[0] in {";", "&&", "\n"} or match[0].startswith("#"):
             segments.append(command[start:match.start()])
             start = match.end()
     segments.append(command[start:])
@@ -190,7 +192,8 @@ def _complete_receipt(fields):
     refs = {value for key in ("dispatchId", "dispatch_id", "taskId", "task_id")
             if (value := identifier(fields.get(key)))}
     cwd = _workspace(fields.get("workspace"))
-    terminal = any(identifier(fields.get(key)) for key in ("terminal", "terminalId", "terminal_id"))
+    terminal = any(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", value)
+                   for key in ("terminal", "terminalId", "terminal_id") if (value := fields.get(key)))
     if refs and (cwd or terminal) and successful(fields) and fields.get("state") in ("ready", "started"):
         return refs, {cwd} if cwd else set()
     return set(), set()
