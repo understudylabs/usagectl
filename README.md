@@ -119,31 +119,26 @@ offers the same from its menu.
 
 Persona gives you one of 16 instruments based on how you build or explore,
 delegate or pair, guide a session, and work in short or long bursts. Read it as
-a playful snapshot, not a personality test. Until the reference group has at
-least 10 people, the card is provisional and shows sides, not percentages.
+a playful snapshot, not a personality test.
 
 - **Claude Code:** run `/plugin marketplace add understudylabs/usagectl` and `/plugin install usagectl@understudylabs`. In a new session run `/usagectl:persona`.
 - **Codex:** install the standalone skill with `DISABLE_TELEMETRY=1 npx --yes skills add understudylabs/usagectl --skill persona --agent codex --global --yes`, then pick `persona` in `/skills` or use `$persona`.
-- **Terminal, no model:** run `uvx usagectl persona` for a card made with simpler on-device rules.
+- **Terminal:** run `uvx usagectl persona`.
 
-The skill uses a pinned `uvx` command and waits for your yes in chat. Persona
-is the only usagectl feature that reads the messages you typed. It samples up
-to 150 typed sessions from the last 90 days and needs at least 20 for a card.
-On a direct route, short excerpts of up to five typed messages per session
-and activity counts go to your agent's provider. Your agent labels the first
-three axes; Persona measures session length locally. Common keys, tokens, emails,
-usernames in paths and link details beyond the domain are removed by matching
-patterns, which can miss some. Persona sends no session data to Orchestra.
-If your agent reaches an Orchestra gateway that Persona does not recognise, and your agent does the labeling, the excerpts pass through that gateway.
-Known Orchestra gateway routes use on-device scoring;
-custom or unknown routes default to on-device unless you choose your agent.
+Persona waits for your consent, then reads Claude Code and Codex messages,
+tool activity and session metadata. Fixed rules score every typed session in the
+last 90 days on your laptop; at least 20 are needed for a card. The same sessions
+produce the same type and scores in the terminal and either skill. Persona sends
+no session text to a model or to Orchestra. In the skill, the instrument and four
+scores appear in the chat, where your agent's provider can see those results.
+Card files and scores are saved under `~/.usagectl-persona/`.
 
 Share `card.png`: it shows only your instrument type and its four letters.
 The skill displays it in chat when the client supports inline images. You can
 optionally publish the card to the public wall, adding a name and location
 (each optional). Persona shows the exact fields and waits for your confirmation
-before sending them. Only the instrument, type, source, optional name/location
-and the on-device scores shown with every card (20 typed sessions or more) can be published.
+before sending them. Only the instrument, type, source, scoring method, raw scores
+and optional name and location can be published.
 It sends no sessions, excerpts or image. Remove a publication with
 `uvx usagectl persona unpublish`; the private deletion token stays on your device.
 
@@ -156,13 +151,12 @@ A hoodie claim link appears only when its destination is configured. Persona
 never asks for an email address.
 Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
-Every card prints one line per axis, such as `Builder 77%`. These strengths
-come from the on-device session shares, even when an agent labels the letters.
-The letters can therefore disagree with a displayed side. A strength below
-55% is a close call. With no multi-message sessions, Controller is “not enough
-to measure”: it has no percentage or marker and publishes as null. Other raw
-shares remain integers from 0 to 100, in Builder, Delegator, Controller,
-Marathoner order. You can review the scores with `uvx usagectl persona share`.
+Every card prints one line per axis. The same on-device shares determine the
+type and the displayed strengths. A strength below 55% is a close call. With
+no multi-message sessions, Controller is “not enough to measure”: it has no
+percentage or marker and publishes as null. Published shares are rounded to
+whole percentages in Builder, Delegator, Controller, Marathoner order. You can
+review the scores with `uvx usagectl persona share`.
 
 ## Quick start
 
@@ -828,8 +822,8 @@ Grok models at OpenRouter's.
 - **Reports use token counts and metadata only.** The usage reports read usage numbers,
   model names, timestamps, directories and branches, not prompt, reply or tool text.
   [Persona](#persona-find-your-coding-instrument), and only Persona, reads the messages
-  you typed, only after you say yes. Its agent route can show short redacted excerpts
-  to your agent; its on-device route does not send excerpts.
+  you typed, only after you say yes. Scoring is local; the skill displays only your
+  result in chat, not session text.
 - **Git, read-only and local.** Only `prs --stats` runs `git log` on the default branch of
   the clones your calls ran in, and keeps the PR number and date of merge and squash commits.
   It never fetches.
@@ -856,38 +850,27 @@ name the rows that changed most since last week.
 
 ## FAQ
 
-### What does 77% Builder mean?
+### What does a Persona strength mean?
 
-Persona uniformly samples up to 150 eligible sessions across the last 90 days,
-taking the lowest stable hashes of each session's harness and ID. It does not
-reserve slots by week. The same eligible data and window select the same
-sessions on every run.
-
-The raw Builder share is the percentage of sampled sessions with recorded tool
+The raw Builder share is the percentage of typed sessions with recorded tool
 calls that led to code, interface, infrastructure or data changes or commits.
 Changes count whether your agent made them directly or an agent it started made
-them, when the logs record the launch or parent session. Linked child evidence
-stays on your device, including when you use agent labeling. Documentation-only
-edits do not count.
-Sessions without tool-call records are not classified as Explorer. If no sampled
-session records tool calls, Persona cannot assign an instrument.
-A raw share of 70%, compared with the provisional line at 35%,
-shows as **Builder 77%**. The percentage describes the strength of that side,
-not a percentile or the raw share. The four raw lines are 35% Builder, 55%
-Delegator, 15% Controller and 40% Marathoner. Persona rounds each raw share to
-the nearest whole percent before comparing it with its line.
+them, when the logs record the launch or parent session. Documentation-only
+edits do not count. Sessions without tool-call records are not classified as
+Explorer. If no typed session records tool calls, Persona cannot assign an
+instrument.
 
-Each scale places its line in the middle. The left half maps raw shares from
-0 to the line; the right half maps the line to 100. On the right, strength is
-`50 + 50 × (share − line) / (100 − line)`; on the left it is
-`50 + 50 × (line − share) / line`, rounded to a whole number. Below 55%
-strength the label adds “close call”. Exactly on the line is 50% on the right.
-For raw shares `70 / 20 / 30 / 80`, the labels are Builder 77%, Pair 82%,
-Controller 59% and Marathoner 83%. Agent labels still determine an agent-labelled
-card’s letters (with linked Builder credit applied on-device) and can disagree
-with the on-device scores. Stored and published values stay the raw shares;
-an unmeasurable Controller is null. Existing shares are not recalculated or
-reinterpreted on upgrade. Start a fresh run to score with the updated rules.
+Persona rounds each raw share to the nearest whole percent and compares it with
+its cutoff. Cutoffs are median shares from the reference group, rounded to the
+nearest multiple of five, and are revised as the group grows. The same
+comparison determines the letter and the displayed side.
+Each scale puts the cutoff in the middle. On the right, strength is
+`50 + 50 × (share − cutoff) / (100 − cutoff)`; on the left it is
+`50 + 50 × (cutoff − share) / cutoff`, rounded to a whole number. Below 55%
+strength the label adds “close call”. Exactly on the cutoff is 50% on the right.
+Strength is not a percentile or a raw share. The saved result keeps the session
+counts and cutoffs used. The public card uses the raw shares, with an unmeasurable
+Controller as null. Start a fresh run after a scoring method change.
 
 
 <details>

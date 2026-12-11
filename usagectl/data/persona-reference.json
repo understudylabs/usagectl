@@ -1,5 +1,5 @@
 {
-  "method": "instrument-local-v2",
-  "count": 0,
-  "buckets": [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+  "method": "instrument-local-v3",
+  "count": 9,
+  "buckets": [[1, 2, 5, 1], [4, 5, 0, 0], [2, 5, 2, 0], [0, 3, 6, 0]]
 }

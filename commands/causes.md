@@ -6,7 +6,7 @@ allowed-tools:
   - Bash(command -v usagectl)
   - Bash(command -v uvx)
   - Bash(usagectl causes *)
-  - Bash(uvx usagectl@0.4.1 *)
+  - Bash(uvx usagectl@0.5.0 *)
 ---
 
 Answer "where did my money go?" with the usagectl CLI.
@@ -14,7 +14,7 @@ Answer "where did my money go?" with the usagectl CLI.
 Days to cover: $ARGUMENTS (a whole number; 7 when empty). Find the CLI, one
 check per command: if `command -v usagectl` prints a path, run
 `usagectl causes --json --days <days>`; else if `command -v uvx` prints a path,
-run `uvx usagectl@0.4.1 causes --json --days <days>`; else tell the user to
+run `uvx usagectl@0.5.0 causes --json --days <days>`; else tell the user to
 install it with `uv tool install usagectl` and stop. Install nothing yourself. Then answer in at most four lines:
 
 1. The total in dollars and the harness that spent most.

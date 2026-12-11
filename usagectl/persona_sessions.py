@@ -1,38 +1,53 @@
-"""Private typed-session detection and redaction for Persona only."""
+"""Private typed-session detection and activity scoring for Persona only."""
 
-import hashlib
 import json
 import os
 import re
 import shlex
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from . import persona_links as links
 from .attribution import ACTIVE_GAP_S, Origins
 from .harnesses import claude_code, codex
 from .traces import Call, parse_ts
 
-BATCH_SIZE = 30
-MAX_SESSIONS = 150
 HISTORY_DAYS = 90
 TEMPLATE_REPEATS = 5
 MAX_ROW = 1024 * 1024
+QUEUED_IDS = ("source_uuid", "delivery_id")
 TOOLS = {
     "edit": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit_file", "create_file"},
     "read": {"Read", "Grep", "Glob", "LS", "read_file", "list_dir", "grep_files", "view_image"},
-    "shell": {"Bash", "exec_command", "shell", "local_shell_call", "terminal"},
+    "shell": {"Bash", "exec", "exec_command", "shell", "local_shell_call", "terminal"},
     "search": {"WebSearch", "WebFetch", "web_search", "web_fetch"},
     "plan": {"TodoWrite", "update_plan", "EnterPlanMode", "ExitPlanMode"},
 }
 FILE_TYPES = {
     "docs": {".md", ".mdx", ".txt", ".rst", ".adoc"},
-    "code": {".py", ".js", ".ts", ".rb", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".cpp", ".h", ".sh"},
-    "ui": {".tsx", ".jsx", ".html", ".css", ".scss", ".vue", ".svelte", ".svg"},
-    "infra": {".tf", ".yaml", ".yml", ".toml", ".nix", ".hcl"},
-    "data": {".sql", ".csv", ".json", ".jsonl", ".ipynb", ".parquet"},
+    "code": {".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".rb", ".go", ".rs", ".java", ".kt",
+             ".swift", ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".m", ".mm", ".cs", ".php",
+             ".dart", ".scala", ".ex", ".exs", ".erl", ".hs", ".clj", ".lua", ".r", ".jl", ".zig",
+             ".pl", ".sh", ".ps1", ".bash", ".zsh", ".gradle"},
+    "ui": {".tsx", ".jsx", ".html", ".css", ".scss", ".sass", ".less", ".vue", ".svelte", ".astro", ".svg"},
+    "infra": {".tf", ".yaml", ".yml", ".toml", ".nix", ".hcl", ".ini", ".cfg", ".conf"},
+    "data": {".sql", ".csv", ".json", ".jsonl", ".ipynb", ".parquet", ".proto", ".graphql", ".gql", ".xml"},
 }
+LOCK_FILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "packages.lock.json",
+              ".terraform.lock.hcl", "conda-lock.yml", "conda-lock.yaml"}
+TEMP_PATH = re.compile(r"^/(?:tmp|(?:private/)?var/(?:folders|tmp)|private/tmp)/|"
+                       r"^[a-z]:/(?:temp/|windows/temp/|.*?/(?:appdata/local|local settings)/temp/)")
+PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete|Move to)(?: File)?: (.+)$", re.MULTILINE)
+JS_STRING_BODIES = [(quote, rf"{quote}(?:[^{quote}\\]|\\[\s\S])*") for quote in ('"', "'", "`")]
+JS_STRING = "|".join(body + quote for quote, body in JS_STRING_BODIES)
+JS_TOKEN = "|".join(body + rf"(?:{quote}|\\?\Z)" for quote, body in JS_STRING_BODIES)
+EXEC_ARGUMENT = re.compile(
+    r'''\btools\.(?:(apply_patch)\s*\(\s*|(exec_command)\s*\(\s*\{\s*["']?(?:cmd|command)["']?\s*:\s*)'''
+    rf"({JS_STRING})(?=\s*[,\)}}])|{JS_TOKEN}|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)"
+)
+SHELL_ESCAPES = str.maketrans("", "", "\\\"'")
+CODEX_TOOL_EVENTS = {"McpToolCall": "other", "DynamicToolCall": "other", "CollabToolCall": "other",
+                     "ImageView": "read", "WebSearch": "search", "ImageGeneration": "other"}
 COMMANDS = {
     "test": r"\b(?:pytest|vitest|jest|unittest|(?:npm|pnpm|yarn|go|cargo) (?:run )?test)\b",
     "infra": r"\b(?:docker|terraform|kubectl|helm|pulumi)\b",
@@ -48,7 +63,7 @@ TAGGED = re.compile(r"<([a-z][a-z0-9]*[_-][\w-]*)(?:\s[^>]*)?>(.*?)</\1\s*>", re
 REPLY_TAG = re.compile(r"(?i)(?:^|[_-])(?:reply|answer)(?:$|[_-])")
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<permissions",
                      "<system-reminder", "<command-name", "<local-command", "<task-notification",
-                     "Base directory for this skill", "This session is being continued", "[Image")
+                     "Base directory for this skill", "This session is being continued", "[Image", "Stop hook feedback:")
 INJECTED_PREFIXES = tuple(prefix.lower() for prefix in INJECTED_PREFIXES)
 MACHINE_FIRST = re.compile(r'(?im)(^\s*(?:\[\s*)?\{\s*"|^name this chat\b|^resolve the merge conflicts reported\b|'
                            r'^\s*(?:─{2,}|-{3,}\s*From:|From: \S+ \([^\n]+\) \()|'
@@ -68,33 +83,35 @@ REQUEST = re.compile(r"(?m)^#{1,3} My request:[ \t]*")
 INTERRUPT = re.compile(r"^\s*(?:\[Request interrupted|The user rejected|User rejected|The user doesn.t want|"
                        r"<turn_aborted>)", re.IGNORECASE)
 REDIRECT_WINDOW = 160
-STOP_START = re.compile(r"^\W*(?:stop|undo|revert|annule(?:z)?|arr[êe]te(?:z)?)\b(?!-)", re.IGNORECASE)
-REDIRECT_START = re.compile(
-    r"^\W*(?:hold on|wait|attends?|attendez|"
-    r"actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))|en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))|"
-    r"rather(?=\s*[,!:—.])|plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b)|"
-    r"wrong|faux|still not|toujours pas|try again|recommence|"
-    r"(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|problème)|merci|thanks)\b)"
-    r"\s*[,!:—.]\s*(?=\w))\b",
-    re.IGNORECASE)
+STOP_START = re.compile(r"^\W*(?:"
+    r"(?:(?:stop|cancel|abort|halt)\b(?!-)|undo\b)(?!\s+(?:buttons?|words?|controller|condition|(?:password\s+)?messages?|signal|hook|handler|flag|icon|link|state|sign|sequence)\b)|"
+    r"(?:hold on|hang on|arr[êe]te[sz]?|stoppe|annule[sz]?)\b(?!-)|"
+    r"(?:revert|roll ?back|put (?:it|that|this) back|remets|annule)\b|"
+    r"(?:(?:sorry|oops|ah)\W+)?(?:wrong|faux|incorrect|you (?:didn['’]?t|did not|forgot|missed|broke)|it should (?:be(?!\s+possible\b)|have)|that should be|tu n['’]as pas|t['’]as pas)\b|"
+    r"(?:(?:sorry|ah|oh|no|nah)\W+)?(?:i meant|i mean|to be clear|i['’]?m talking about|i was talking about|my question was|nah,? i['’]?m|nope,? i['’]?m|je parlais de)\b|"
+    r"(?:(?:ok(?:ay)?|no|nah|please|pls|but|still|and|ah)\W+)?(?:don['’]?t|do not|never|ne)\s+(?:do (?!anything\b)|run|touch|change|commit|push|delete|remove|modify|edit|create|add|use|write|deploy|merge|install|rewrite|refactor|start|continue|proceed|implement|fais|touche|modifie|change|lance|pousse|supprime|ajoute|utilise)|"
+    r"(?:still not|toujours pas|same (?:error|issue|problem)|m[êe]me (?:erreur|probl[èe]me))\b)", re.IGNORECASE)
+
+REDIRECT_START = re.compile(r"^\W*(?:"
+    r"(?:wait|attends?|attendez)\b|"
+    r"(?:not yet|pas encore)\b|"
+    r"(?:actually\b(?!\s*[,!]?[ \t]*(?:\?|thanks\b))|en fait\b(?!\s*[,!]?[ \t]*(?:\?|merci\b))|rather(?=\s*[,!:—.])|plutôt\b(?!\s+(?:que|bien|bon(?:ne)?|joli(?:e)?)\b))|"
+    r"(?:(?:nope|nah)\b(?!\s*[,!:—.]?\s*(?:thanks|it['’]s (?:fine|ok|good)|that['’]s (?:fine|ok|good|it))\b)|(?:no|non)(?!\s*[,!:—.]?\s*(?:(?:no |pas de )?(?:problem|worries|souci|probl[èe]me)|merci|thanks)\b)\s*[,!:—.]\s*(?=\w)))", re.IGNORECASE)
+
 REDIRECT = re.compile(
-    r"\b(?:not what i|i meant|doesn['’]?t work|still broken|why did you|go back|never mind|"
-    r"don['’]?t (?:do that|continue|proceed)|do not (?:do that|continue|proceed)|"
-    r"pas ce que|je voulais dire|[çc]a ne marche pas|[çc]a marche pas|toujours cass[ée]|"
-    r"pourquoi as-tu|pourquoi tu as|reviens en arri[èe]re|laisse tomber|ne fais pas [çc]a)\b", re.IGNORECASE)
-SHORT_ANSWER = re.compile(r"\W*(?:no(?:\W+thanks)?|non(?:\W+merci)?)\W*", re.IGNORECASE)
-REFUSAL = re.compile(r"^\W*(?:no|non)\s*[,!:—.]\s*(?:use|keep|leave|change|skip|stop|undo|"
-                     r"utilise|garde|laisse|change|ignore|arr[êe]te|annule)\b", re.IGNORECASE)
-URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>\"'`]+")
-SECRET = re.compile(r"(?ix) -----BEGIN[^\n]*PRIVATE\ KEY-----.*?(?:-----END[^\n]*PRIVATE\ KEY-----|\Z)"
-                    r"|\b(?:sk-(?:ant-|proj-)?|sk_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA|ASIA|rk_live_|"
-                    r"npm_|pypi-|hf_|glpat-|ya29\.)"
-                    r"[a-z0-9_-]{8,}|\beyJ[a-z0-9_-]+\.[a-z0-9_-]+(?:\.[a-z0-9_-]+)?"
-                    r"|\b(?:bearer\s+|(?:[\w-]*(?:token|secret|password|api[_-]?key))\s*[:=]\s*[\"']?)"
-                    r"[a-z0-9_./+=-]{6,}|(?<![\w-])[a-z\d_+=/-]{40,}(?![\w-])", re.DOTALL)
-EMAIL = re.compile(r"[\w.+%-]+@[\w.-]+\.[a-zA-Z]{2,}")
-USER_PATH = re.compile(r"(?i)(?:/(?:Users|home)/|[a-z]:[\\/]Users[\\/]|%2f(?:users|home)%2f|(?:/mnt/[a-z]/Users/))"
-                       r"[^/\\\s\"'`<>]+")
+    r"\b(?:don['’]?t|do not) (?:do (?:that|this|it)|(?:\w+ )?(?:it|that|this) (?:yet|for now|anymore|any more))\b|\bne fais pas [çc]a\b|"
+    r"\b(?:that['’]?s not (?:it|right|what|correct|how)|this is not (?:what|right|correct)|that is not (?:what|right|correct)|not what i|c['’]est pas (?:[çc]a|ce que|bon|correct)|ce n['’]est pas (?:[çc]a|ce que|bon|correct)|pas [çc]a\b)|"
+    r"\b(?:i (?:already )?(?:said|told you)|i asked (?:you )?(?:to|for)|i meant|you forgot|you missed|you broke|that['’]?s wrong|this is wrong|it['’]?s wrong|should have been|j['’]ai dit|je t['’]ai dit|je voulais dire|tu as oubli[ée]|t['’]as oubli[ée])\b|"
+    r"\b(?:undo (?:it|this|that|those|these|the change|your|what)|revert (?:it|this|that|those|these|the change|your)|put (?:it|that|this) back|reviens en arri[èe]re|annule (?:[çc]a|tes|les modifs))\b|"
+    r"\b(?:(?:doesn['’]?t|does not|didn['’]?t|did not|still not|still doesn['’]?t) (?:work|working|fixed|fix it)|still (?:broken|failing|fails|the same|getting|seeing|happening|doesn['’]?t|does not|not)|same (?:error|issue|problem)|nothing (?:changed|happens|happened)|no change|(?:[çc]a )?(?:ne )?(?:marche|fonctionne) (?:toujours )?pas|toujours (?:pas|la m[êe]me|cass[ée])|m[êe]me erreur|rien n['’]a chang[ée])\b|"
+    r"\b(?:why (?:did|are|would|do) you|what are you doing|who (?:asked|told) you|i didn['’]?t ask|i did not ask|i never (?:asked|said)|pourquoi (?:tu|as-tu|t['’]as|est-ce que tu)|j['’]ai (?:pas|jamais) demand[ée]|je (?:n['’]ai|t['’]ai) (?:pas|jamais) demand[ée])\b|"
+    r"\b(?:still (?:happening|showing|the same|there|seeing|getting)|why (?:does|is|['’]s|do) (?:it|this|that) still|(?:in|to|the) wrong (?:place|file|folder|directory|branch|one)|toujours (?:le m[êe]me|l[àa])|au mauvais endroit)\b", re.IGNORECASE)
+
+UNPROMPTED_REFUSALS = (r"no(?:\W+thanks)?", r"non(?:\W+merci)?")
+REFUSAL_ACTIONS = (r"use", r"keep", r"leave", r"change", r"skip", r"stop", r"undo", r"utilise", r"garde",
+                   r"laisse", r"ignore", r"arr[êe]te", r"annule")
+SHORT_ANSWER = re.compile(r"\W*(?:" + "|".join(UNPROMPTED_REFUSALS) + r")\W*", re.IGNORECASE)
+REFUSAL = re.compile(r"^\W*(?:no|non)\s*[,!:—.]\s*(?:" + "|".join(REFUSAL_ACTIONS) + r")\b", re.IGNORECASE)
 
 
 def roots(home, env):
@@ -133,13 +150,48 @@ def _text(content):
                      if block.get("type") in ("text", "input_text", "output_text") and isinstance(block.get("text"), str))
 
 
+def _session_rows(path, reader):
+    for line in _rows(path, reader):
+        if len(line) > MAX_ROW:
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            yield row
+
+
+def _queued_prompt(row):
+    if row.get("type") == "attachment" and not row.get("isSidechain"):
+        attachment = row.get("attachment")
+        if (isinstance(attachment, dict) and attachment.get("type") == "queued_command"
+                and attachment.get("commandMode") == "prompt" and _text(attachment.get("prompt")).strip()):
+            return attachment
+    return None
+
+
+def _message_ids(record, keys):
+    return {value for key in keys if isinstance(value := record.get(key), str) and value}
+
+
+def _queued_prompt_ids(path, reader):
+    return {identifier for row in _session_rows(path, reader) if (attachment := _queued_prompt(row))
+            for identifier in _message_ids(attachment, QUEUED_IDS)}
+
+
 def _file_type(path):
-    filename = os.path.basename(path).lower()
-    if filename in ("readme", "license", "changelog") or "docs" in path.lower().replace("\\", "/").split("/")[:-1]:
+    normalized = path.lower().replace("\\", "/")
+    if TEMP_PATH.match(normalized):
+        return None
+    filename = normalized.rsplit("/", 1)[-1]
+    if filename in LOCK_FILES or filename.endswith((".lock", ".lockfile")):
+        return "other"
+    if filename in ("readme", "license", "changelog"):
         return "docs"
-    if filename in ("dockerfile", "makefile"):
+    if filename in ("dockerfile", "makefile", ".env") or filename.startswith(".env."):
         return "infra"
-    suffix = os.path.splitext(filename)[1]
+    suffix = filename if filename in (".bash", ".zsh") else os.path.splitext(filename)[1]
     return next((kind for kind, suffixes in FILE_TYPES.items() if suffix in suffixes), "other")
 
 
@@ -157,6 +209,10 @@ def _git_commit(parts, unwrap=True):
 
 
 def _has_commit(command, unwrap=True):
+    if "git" not in command or "commit" not in command:
+        plain = command.translate(SHELL_ESCAPES)
+        if "git" not in plain or "commit" not in plain:
+            return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
         lexer.whitespace = " \t\r"
@@ -187,8 +243,7 @@ def _tool(counts, files, commands, name, arguments):
     kind = next((kind for kind, names in TOOLS.items() if name in names), "other")
     counts[kind] += 1
     if name == "apply_patch" and isinstance(arguments, str):
-        for path in re.findall(r"^\*\*\* (?:Add|Update|Delete|Move to)(?: File)?: (.+)$", arguments, re.MULTILINE):
-            files[_file_type(path)] += 1
+        files.update(file_type for path in PATCH_PATH.findall(arguments) if (file_type := _file_type(path)) is not None)
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
@@ -197,8 +252,8 @@ def _tool(counts, files, commands, name, arguments):
     if not isinstance(arguments, dict):
         return
     path = arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("path")
-    if kind == "edit" and isinstance(path, str):
-        files[_file_type(path)] += 1
+    if kind == "edit" and isinstance(path, str) and (file_type := _file_type(path)) is not None:
+        files[file_type] += 1
     if kind == "shell":
         command = arguments.get("command") or arguments.get("cmd")
         commit = False
@@ -213,6 +268,144 @@ def _tool(counts, files, commands, name, arguments):
         commands[category] += 1
 
 
+def _codex_actions(name, arguments):
+    if name == "exec" and isinstance(arguments, str):
+        for match in EXEC_ARGUMENT.finditer(arguments):
+            patch, shell, literal = match.groups()
+            if literal is None:
+                continue
+            if literal.startswith('"'):
+                try:
+                    value = json.loads(literal)
+                except ValueError:
+                    continue
+            else:
+                if literal.startswith("`") and re.search(r"(?<!\\)\$\{", literal):
+                    continue
+                value = re.sub(r"\\([\s\S])", lambda escape: {"n": "\n", "r": "\r", "t": "\t",
+                               "\n": ""}.get(escape[1], escape[1]), literal[1:-1])
+            if patch:
+                yield "edit", PATCH_PATH.findall(value)
+            elif shell:
+                yield "shell", value
+        if arguments.lstrip().startswith("*** Begin Patch"):
+            yield "edit", PATCH_PATH.findall(arguments)
+        elif "tools." not in arguments and _has_commit(arguments):
+            yield "shell", arguments
+    elif name == "apply_patch" and isinstance(arguments, str) and (paths := PATCH_PATH.findall(arguments)):
+        yield "edit", paths
+    elif isinstance(name, str) and name in TOOLS["shell"]:
+        try:
+            parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
+        except (ValueError, RecursionError):
+            return
+        if isinstance(parsed, dict) and isinstance(command := parsed.get("command") or parsed.get("cmd"), (str, list)):
+            yield "shell", command
+
+
+def _codex_event(item):
+    kind = item.get("type")
+    if kind in ("FileChange", "file_change"):
+        changes = item.get("changes")
+        if isinstance(changes, dict):
+            paths = [path for path in changes if isinstance(path, str)]
+            paths.extend(change["move_path"] for change in changes.values()
+                         if isinstance(change, dict) and isinstance(change.get("move_path"), str) and change["move_path"])
+        else:
+            paths = [change["path"] for change in _objects(changes) if isinstance(change.get("path"), str)]
+        return "edit", paths
+    if kind in ("CommandExecution", "command_execution"):
+        return "shell", item.get("command")
+    if isinstance(kind, str) and kind in CODEX_TOOL_EVENTS:
+        return CODEX_TOOL_EVENTS[kind], None
+    return None
+
+
+def _codex_failed(result):
+    return (not links.successful(result) or isinstance(result, dict) and (
+        result.get("isError") or str(result.get("status", "")).lower() in
+        {"rejected", "denied", "aborted", "declined", "incomplete"}))
+
+
+def _codex_output_status(payload):
+    output = payload.get("output")
+    if _codex_failed(payload) or _codex_failed(output):
+        return True, []
+    text = _text(output)
+    header = re.split(r"(?m)^(?:Final output|Output):", text, maxsplit=1)[0]
+    body = text.removeprefix("Output:\n").strip()
+    if any(code != "0" for code in links.EXIT.findall(header)) or re.match(
+            r"(?i)^(?:error:|failed to |patch (?:failed|rejected)\b|rejected\b|denied\b)", body):
+        return True, []
+    try:
+        result = json.loads(body)
+    except (ValueError, RecursionError):
+        results = []
+        for line in body.splitlines():
+            if line.startswith("{"):
+                try:
+                    results.append(json.loads(line))
+                except (ValueError, RecursionError):
+                    pass
+        return False, [_codex_failed(result) for result in results]
+    return False, [_codex_failed(value) for value in (result if isinstance(result, list) else [result])]
+
+
+def _action_key(kind, data, cwd):
+    if kind == "edit" and data:
+        return kind, tuple(sorted({os.path.normpath(os.path.join(cwd, path)) for path in data}))
+    if kind == "shell":
+        if isinstance(data, list) and all(isinstance(part, str) for part in data):
+            if len(data) == 3 and os.path.basename(data[0]) in ("sh", "bash", "zsh") and data[1] in ("-c", "-lc", "-cl"):
+                data = data[2]
+            else:
+                return kind, tuple(data)
+        if isinstance(data, str):
+            try:
+                return kind, tuple(shlex.split(data))
+            except ValueError:
+                return kind, data
+    return None
+
+
+def _count_codex_actions(tools, files, commands, calls, outcomes, events, cwd):
+    by_id, by_action = {}, {}
+    call_kinds = {kind for _, actions, _ in calls for kind, _ in actions}
+
+    def count(kind, data, failed):
+        if kind == "shell" and not failed:
+            _tool(tools, files, commands, "exec_command", {"command": data})
+        else:
+            tools[kind] += 1
+            if kind == "edit" and not failed:
+                files.update(file_type for path in dict.fromkeys(data) if (file_type := _file_type(path)) is not None)
+
+    for index, (kind, data, identifier, failed) in enumerate(events):
+        count(kind, data, failed)
+        if kind not in call_kinds:
+            continue
+        if identifier is not None:
+            by_id.setdefault((identifier, kind), deque()).append(index)
+        if (key := _action_key(kind, data, cwd)) is not None:
+            by_action.setdefault(key, deque()).append(index)
+
+    matched = set()
+    for identifier, actions, failed in calls:
+        rejected, results = outcomes.get(identifier, (False, []))
+        if len(actions) != len(results):
+            rejected |= any(results)
+        for index, (kind, data) in enumerate(actions):
+            for matches in (by_id.get((identifier, kind)), by_action.get(_action_key(kind, data, cwd))):
+                while matches and matches[0] in matched:
+                    matches.popleft()
+                if matches:
+                    matched.add(matches.popleft())
+                    break
+            else:
+                action_failed = len(results) == len(actions) and results[index]
+                count(kind, data, failed or rejected or action_failed)
+
+
 def _parent_id(meta):
     source = meta.get("source")
     subagent = source.get("subagent") if isinstance(source, dict) else None
@@ -223,7 +416,7 @@ def _parent_id(meta):
                  if isinstance(meta.get(key), str) and meta[key]), None)
 
 
-def _session(path, harness, origins, cutoff, now, reader, include_excerpts, directory_parent=None):
+def _session(path, harness, origins, cutoff, now, reader, directory_parent=None, queued_user_ids=None):
     is_claude = harness == claude_code.NAME
     session_id = os.path.basename(path).removesuffix(".zst").removesuffix(".jsonl")
     if directory_parent:
@@ -233,32 +426,29 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     prompt_ids, prompt_parents, prompt_sessions = set(), set(), set()
     first_injected_prompt_seen = False
     meta = {}
-    timestamps, later = [], []
-    template = first = ""
+    timestamps = []
+    template = ""
     turns = 0
+    mid_turns = 0
     redirected = False
     asked = False
     after_interrupt = False
     tools, files, commands = Counter(), Counter(), Counter()
+    codex_calls, codex_outcomes, codex_events = [], {}, []
+    completed_items, scored_calls = set(), set()
+    seen_users, seen_queued = set(), set()
     inline = {"tools": Counter(), "files": Counter(), "commands": Counter()}
     interrupts = 0
     machine_opened = False
     machine_session = bool(directory_parent)
     injected_turns = 0
-    for line in _rows(path, reader):
-        if len(line) > MAX_ROW:
-            continue
-        try:
-            row = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(row, dict):
-            continue
+    for row in _session_rows(path, reader):
         kind = row.get("type")
         stamp = parse_ts(row.get("timestamp"))
         payload = row.get("message" if is_claude else "payload")
         payload = payload if isinstance(payload, dict) else {}
         content = payload.get("content")
+        mid_turn = None
         if is_claude:
             sidechain = row.get("isSidechain")
             machine_session |= bool(row.get("isNonInteractive"))
@@ -269,10 +459,26 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             if parent := _parent_id(row):
                 parents.add(parent)
             user = kind == "user" and not sidechain and not directory_parent
+            if not directory_parent and (mid_turn := _queued_prompt(row)):
+                identifiers = _message_ids(mid_turn, QUEUED_IDS)
+                if queued_user_ids is None and not identifiers.isdisjoint(seen_users):
+                    return _session(path, harness, origins, cutoff, now, reader, directory_parent,
+                                    queued_user_ids=_queued_prompt_ids(path, reader))
+                user = identifiers.isdisjoint(seen_queued)
+                seen_queued.update(identifiers)
+                payload, content = mid_turn, mid_turn["prompt"]
+                if (queued_stamp := parse_ts(mid_turn.get("timestamp"))) is not None:
+                    stamp = queued_stamp
+            elif user:
+                identifiers = _message_ids(row, ("uuid", "source_uuid", "delivery_id", "deliveryId"))
+                user = identifiers.isdisjoint(seen_queued) and (queued_user_ids is None
+                                                                or identifiers.isdisjoint(queued_user_ids))
+                if user and queued_user_ids is None:
+                    seen_users.update(identifiers)
             if kind == "assistant" and payload.get("model") != "<synthetic>":
                 reply = _text(content).strip()
                 if reply and not sidechain:
-                    asked |= "?" in reply
+                    asked |= "?" in reply or "？" in reply
                 for block in _objects(content):
                     if block.get("type") == "tool_use":
                         asked |= not sidechain and block.get("name") == "AskUserQuestion"
@@ -335,19 +541,30 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             if kind == "response_item" and item == "message" and payload.get("role") == "assistant":
                 reply = _text(content).strip()
                 if reply:
-                    asked |= "?" in reply
+                    asked |= "?" in reply or "？" in reply
             if kind == "response_item" and item in ("function_call", "custom_tool_call", "local_shell_call",
                                                      "web_search_call", "image_generation_call", "computer_call"):
                 asked |= payload.get("name") == "request_user_input"
                 name = payload.get("name") or item
                 arguments = payload.get("arguments") or payload.get("input") or payload.get("action")
-                if isinstance(payload.get("call_id"), str):
+                identifier = payload.get("call_id")
+                if isinstance(identifier, str):
                     watch = links.watched_call(name, arguments)
                     if watch:
-                        watched[payload["call_id"]] = (watch, stamp)
-                _tool(tools, files, commands, name, arguments)
+                        watched[identifier] = (watch, stamp)
+                else:
+                    identifier = None
+                actions = list(_codex_actions(name, arguments))
+                if actions:
+                    codex_calls.append((identifier, actions, _codex_failed(payload)))
+                    if identifier is not None:
+                        scored_calls.add(identifier)
+                else:
+                    _tool(tools, files, commands, name, arguments)
             if kind == "response_item" and item in ("function_call_output", "custom_tool_call_output"):
                 call_id = payload.get("call_id")
+                if isinstance(call_id, str) and call_id in scored_calls:
+                    codex_outcomes[call_id] = _codex_output_status(payload)
                 if isinstance(call_id, str) and call_id in watched:
                     watch, started = watched.pop(call_id)
                     output = payload.get("output") if links.successful(payload) else None
@@ -363,14 +580,26 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                     refs, workspaces = links.launch_result(output)
                     if refs or workspaces:
                         launches.append((refs, workspaces, started))
+            if kind == "event_msg" and item == "item_completed" and isinstance(completed := payload.get("item"), dict):
+                item_id = completed.get("id")
+                action = _codex_event(completed)
+                if action and not (isinstance(item_id, str) and item_id in completed_items):
+                    if isinstance(item_id, str):
+                        completed_items.add(item_id)
+                    identifier = completed.get("call_id") or payload.get("call_id") or item_id
+                    codex_events.append((*action, identifier if isinstance(identifier, str) else None,
+                                         _codex_failed(completed) or _codex_failed(payload)))
             if kind == "event_msg" and item == "turn_aborted":
                 interrupts += 1
                 after_interrupt = True
         if user:
             raw = _text(content)
             origin = row.get("origin")
+            if mid_turn:
+                origin = mid_turn.get("origin", origin)
             origin_kind = origin.get("kind") if isinstance(origin, dict) else origin
             synthetic = (row.get("isMeta") or row.get("isInjected") or payload.get("isInjected")
+                         or mid_turn is not None and mid_turn.get("rowSource") == "local"
                          or isinstance(origin_kind, str) and origin_kind in INJECTED_ORIGINS)
             envelope = _injected(raw)
             context_stripped = _without_context(raw)
@@ -391,18 +620,16 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             else:
                 if not turns:
                     template = _template(text)
-                    if include_excerpts:
-                        first = _short(text, 240)
                 else:
                     redirected |= after_interrupt or _redirected(text, asked)
-                    if include_excerpts:
-                        later.append(_short(text, 80))
                 turns += 1
+                mid_turns += mid_turn is not None
                 asked = after_interrupt = False
         if (not is_claude or not sidechain or directory_parent) and (user or kind in ("assistant", "response_item", "event_msg")):
             if stamp is not None and stamp <= now:
                 timestamps.append(stamp)
     metadata = {key: meta[key] for key in ("cwd", "entrypoint", "originator") if isinstance(meta.get(key), str)}
+    _count_codex_actions(tools, files, commands, codex_calls, codex_outcomes, codex_events, metadata.get("cwd", ""))
     origin, _ = origins.tag(Call(harness, None, 0, "?", session_id=str(session_id), **metadata))
     reason = None
     if machine_session or parents or origin in ("workflow", "subagent", "codex/exec"):
@@ -413,18 +640,17 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
         reason = "outside_window"
     times = sorted(set(timestamps))
     active = sum(min(ACTIVE_GAP_S, after - before) for before, after in zip(times, times[1:]))
-    if len(later) > 4:
-        later = [later[index * (len(later) - 1) // 3] for index in range(4)]
     if directory_parent:
         parents.add(directory_parent)
     return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
+                  "mid_turns": mid_turns,
                   "origin": origin, "injected_turns": injected_turns, "parents": parents, "children": children,
                   "aliases": aliases, "launches": launches,
                   "raw_cwd": metadata.get("cwd"),
                   "prompt_ids": prompt_ids, "prompt_parents": prompt_parents, "prompt_sessions": prompt_sessions,
                   "start": times[0] if times else None,
                   "directory_parent": directory_parent, "inline": inline,
-                  "template": template, "first": first, "later": later, "redirected": redirected,
+                  "template": template, "redirected": redirected,
                   "active_seconds": active, "interrupts": interrupts,
                   "tools": dict(tools), "files": dict(files), "commands": dict(commands)}
 
@@ -524,7 +750,7 @@ def _credit_children(found, records):
         row["builder_gain"] = bool(builder_links) and not _build(row)
 
 
-def collect(home, env, now, include_excerpts=True):
+def collect(home, env, now):
     cutoff = now - HISTORY_DAYS * 86400
     origins = Origins(str(home))
     stats = Counter()
@@ -548,8 +774,7 @@ def collect(home, env, now, include_excerpts=True):
                 if os.path.getmtime(path) < cutoff:
                     stats["outside_window"] += 1
                     continue
-                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader,
-                                           include_excerpts, directory_parent)
+                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader, directory_parent)
             except (OSError, TypeError, ValueError, RecursionError):
                 stats["unreadable"] += 1
                 continue
@@ -580,53 +805,13 @@ def collect(home, env, now, include_excerpts=True):
     return typed, stats
 
 
-def sample(rows, limit=MAX_SESSIONS):
-    def rank(row):
-        identity = (row["harness"], row["id"])
-        digest = hashlib.sha256("\0".join(identity).encode()).digest()
-        return digest, identity
-
-    return sorted(rows, key=rank)[:limit]
-
-
-def _domain(match):
-    value = match[0]
-    try:
-        host = urlsplit(value if "://" in value else "//" + value).hostname
-    except ValueError:
-        host = None
-    if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host) and not SECRET.search(host):
-        return "[link: " + host + "]"
-    return "[link]"
-
-
-def redact(text):
-    text = URL.sub(_domain, text)
-    text = SECRET.sub("[secret]", text)
-    return USER_PATH.sub("~", EMAIL.sub("[email]", text))
-
-
-def _short(text, size):
-    text = " ".join(redact(text).split())
-    if len(text) <= size:
-        return text
-    return text[:size // 2] + " … " + text[-(size - size // 2 - 3):]
-
-
-def digest(row):
-    return {"turns": row["turns"], "minutes": round(row["active_seconds"] / 60, 1),
-            "interruptions": row["interrupts"],
-            "tools": row["tools"], "files": row["files"], "commands": row["commands"],
-            "first": row["first"], "later": row["later"]}
-
-
 def length_label(row):
     return "M" if row["active_seconds"] >= 600 or row["turns"] >= 8 else "S"
 
 
-def local_label(row, *, include_linked=True):
+def local_label(row):
     turns = row["turns"]
-    build = (include_linked and bool(row.get("linked_build"))) or _build(row)
+    build = bool(row.get("linked_build")) or _build(row)
     pair = turns > 1
     steered = row["interrupts"] or row["redirected"]
     return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (

@@ -1,6 +1,6 @@
 {
  "schema": "usagectl.daily/2",
- "version": "0.4.1",
+ "version": "0.5.0",
  "window": {
   "from": "2026-12-03",
   "to": "2026-12-04",
