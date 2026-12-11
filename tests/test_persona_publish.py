@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import socket
 import stat
 import tempfile
@@ -9,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from tests.test_persona import NOW, Terminal, write_sessions
-from usagectl import cli, persona_card as card, persona_publish as publisher, persona_social as social
+from usagectl import cli, persona, persona_card as card, persona_publish as publisher, persona_social as social
 
 
 class PublishTest(unittest.TestCase):
@@ -28,6 +29,12 @@ class PublishTest(unittest.TestCase):
                           stdin=Terminal(stdin) if terminal else io.StringIO(stdin))
         return status, out.getvalue(), err.getvalue()
 
+    def confirm(self, *options):
+        status, preview, error = self.command("persona", "publish", *options, "--preview")
+        self.assertEqual((status, error), (0, ""))
+        receipt = re.search(r"Preview receipt: (\w+)", preview)[1]
+        return self.command("persona", "publish", *options, "--confirm", receipt)
+
     def test_payload_is_only_approved_public_fields(self):
         self.assertEqual(publisher.payload("BPCS", "claude", name="  QA\x00 Name  ", location=" Paris "),
                          {"instrument": "violin", "type": "BPCS", "from": "claude-code",
@@ -44,7 +51,7 @@ class PublishTest(unittest.TestCase):
             status, preview, error = self.command("persona", "publish", "--name", "QA", "--preview")
             self.assertEqual((status, error), (0, ""))
             self.assertEqual(json.loads(preview[preview.index("{"):]),
-                             {"instrument": "violin", "type": "BPCS", "from": "terminal", "name": "QA"})
+                             {"instrument": "violin", "type": "BPCS", "from": "terminal", "scores": [100, 0, 100, 0], "name": "QA"})
             result = self.command("persona", "publish", stdin="yes\n")
             self.assertIn("piped consent is not accepted", result[2])
             self.assertIn("Nothing published", result[1])
@@ -56,7 +63,7 @@ class PublishTest(unittest.TestCase):
         response = opener.return_value.open.return_value.__enter__.return_value
         response.read.return_value = json.dumps({"id": "test-card", "url": social.SHARE_BASE + "/p/test-card",
                                                "delete_token": token}).encode()
-        status, output, error = self.command("persona", "publish", "--confirm")
+        status, output, error = self.confirm()
         self.assertEqual((status, error), (0, ""))
         self.assertIn("/p/test-card", output)
         self.assertNotIn(token, output)
@@ -65,7 +72,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
-        self.assertEqual(json.loads(request.data), {"instrument": "violin", "type": "BPCS", "from": "terminal"})
+        self.assertEqual(json.loads(request.data), {"instrument": "violin", "type": "BPCS", "from": "terminal", "scores": [100, 0, 100, 0]})
         with patch.object(social, "open_editor", return_value=0) as editor:
             self.assertEqual(self.command("persona", "post", "--to", "x", "--published", "test-card")[0], 0)
             self.assertEqual(editor.call_args.kwargs["share_link"], social.SHARE_BASE + "/p/test-card")
@@ -86,7 +93,7 @@ class PublishTest(unittest.TestCase):
         result = self.command("persona", "unpublish", "test-card")
         self.assertEqual(result[0], 1)
         self.assertTrue(path.exists())
-        result = self.command("persona", "publish", "--confirm")
+        result = self.confirm()
         self.assertEqual(result[0], 1)
         self.assertIn("do not retry automatically", result[2])
         self.assertEqual(opener.return_value.open.call_count, 2)
@@ -96,13 +103,106 @@ class PublishTest(unittest.TestCase):
         response = opener.return_value.open.return_value.__enter__.return_value
         for result in ([], {"id": "../escape", "delete_token": "token", "url": "https://other.example"}):
             response.read.return_value = json.dumps(result).encode()
-            self.assertEqual(self.command("persona", "publish", "--confirm")[0], 1)
+            self.assertEqual(self.confirm()[0], 1)
         opener.return_value.open.side_effect = HTTPError("https://example.invalid", 429, "private server content", {}, None)
-        result = self.command("persona", "publish", "--confirm")
+        result = self.confirm()
         self.assertEqual(result[0], 1)
         self.assertIn("HTTP 429", result[2])
         self.assertNotIn("private server content", result[2])
         self.assertIsNone(publisher._NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere.example"))
+
+    @patch.object(publisher, "build_opener")
+    def test_confirmation_is_bound_to_preview_and_is_one_time(self, opener):
+        _, preview, _ = self.command("persona", "publish", "--name", " QA ", "--preview")
+        token = re.search(r"Preview receipt: (\w+)", preview)[1]
+        path = self.home / ".usagectl-persona/local/card.json"
+        original = path.read_text()
+        profile = json.loads(original)
+        profile["type"] = "BPCM"
+        path.write_text(json.dumps(profile))
+        result = self.command("persona", "publish", "--name", "QA", "--confirm", token)
+        self.assertEqual(result[0], 1)
+        self.assertIn("changed", result[2])
+        opener.assert_not_called()
+        path.write_text(original)
+        scores_path = self.home / ".usagectl-persona/local/scores.json"
+        original_scores = scores_path.read_text()
+        scores = json.loads(original_scores)
+        scores["scores_by_method"][card.REFERENCE_METHOD][0] = 70
+        scores_path.write_text(json.dumps(scores))
+        self.assertEqual(self.command("persona", "publish", "--name", "QA", "--confirm", token)[0], 1)
+        opener.assert_not_called()
+        scores_path.write_text(original_scores)
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({"id": "consent-card", "url": social.SHARE_BASE + "/p/consent-card",
+                                               "delete_token": "made-up-delete-token-for-tests"}).encode()
+        self.assertEqual(self.command("persona", "publish", "--name", "QA", "--confirm", token)[0], 0)
+        self.assertEqual(self.command("persona", "publish", "--name", "QA", "--confirm", token)[0], 1)
+        self.assertEqual(opener.return_value.open.call_count, 1)
+
+    @patch.object(publisher, "build_opener")
+    def test_missing_wrong_or_expired_preview_never_publishes(self, opener):
+        self.assertEqual(self.command("persona", "publish", "--confirm", "missing")[0], 1)
+        _, preview, _ = self.command("persona", "publish", "--preview")
+        code = re.search(r"Preview receipt: (\w+)", preview)[1]
+        self.assertEqual(self.command("persona", "publish", "--confirm", "wrong")[0], 1)
+        with patch.object(persona.time, "time", return_value=persona.time.time() + 601):
+            self.assertEqual(self.command("persona", "publish", "--confirm", code)[0], 1)
+        opener.assert_not_called()
+
+    def test_receipt_write_failure_rolls_back_and_retains_recovery_if_needed(self):
+        receipt = {"id": "---", "url": social.SHARE_BASE + "/p/---", "delete_token": "made-up-delete-token-for-tests",
+                   "card": publisher.payload("BPCS", "local", [100, 0, 100, 0])}
+        for rollback_fails in (False, True):
+            with self.subTest(rollback_fails=rollback_fails):
+                _, preview, _ = self.command("persona", "publish", "--preview")
+                code = re.search(r"Preview receipt: (\w+)", preview)[1]
+                with patch.object(publisher, "publish", return_value=receipt), \
+                        patch.object(persona, "_save", side_effect=OSError("disk full")), \
+                        patch.object(publisher, "unpublish", side_effect=ValueError("offline") if rollback_fails else None) as delete:
+                    result = self.command("persona", "publish", "--confirm", code)
+                self.assertEqual(result[0], 1)
+                delete.assert_called_once_with(receipt)
+                self.assertNotIn(receipt["delete_token"], result[1] + result[2])
+                if rollback_fails:
+                    self.assertIn("Publication ID: ---", result[2])
+                    self.assertIn("usagectl persona unpublish -- ---", result[2])
+                    recovery = self.home / ".usagectl-persona/recovery----.json"
+                    self.assertEqual(stat.S_IMODE(recovery.stat().st_mode), 0o600)
+                    with patch.object(publisher, "unpublish"):
+                        self.assertEqual(self.command("persona", "unpublish", "--", "---")[0], 0)
+                    self.assertFalse(recovery.exists())
+                else:
+                    self.assertIn("removed automatically", result[2])
+
+    def test_unrecoverable_disk_failure_prints_id_and_operator_steps_only(self):
+        _, preview, _ = self.command("persona", "publish", "--preview")
+        code = re.search(r"Preview receipt: (\w+)", preview)[1]
+        receipt = {"id": "disk-card", "url": social.SHARE_BASE + "/p/disk-card",
+                   "delete_token": "made-up-delete-token-for-tests"}
+        with patch.object(publisher, "publish", return_value=receipt), \
+                patch.object(persona, "_save", side_effect=OSError("disk full")), \
+                patch.object(persona, "_write", side_effect=OSError("disk full")), \
+                patch.object(publisher, "unpublish", side_effect=ValueError("offline")):
+            result = self.command("persona", "publish", "--confirm", code)
+        self.assertIn("disk-card", result[2])
+        self.assertIn("Contact the share-site operator", result[2])
+        self.assertNotIn(receipt["delete_token"], result[1] + result[2])
+
+    def test_id_validation_is_shared_with_receipt_paths_and_delete(self):
+        for identifier in ("---", "abc_123-XYZ"):
+            self.assertEqual(social.publication_id(identifier), identifier)
+            self.assertEqual(persona._publication_path(self.home, identifier).stem, identifier)
+        for identifier in ("../secret", "a/b", "", "x" * 129, None):
+            with self.assertRaises(ValueError):
+                persona._publication_path(self.home, identifier)
+            with self.assertRaises(ValueError):
+                publisher.unpublish({"id": identifier})
+
+    def test_twenty_session_payload_contains_raw_shares_not_strengths(self):
+        _, preview, _ = self.command("persona", "publish", "--preview")
+        self.assertEqual(json.loads(preview[preview.index("{"):])["scores"], [100, 0, 100, 0])
+        self.assertEqual(publisher.payload("BPCM", "local", [70, 20, None, 80])["scores"], [70, 20, None, 80])
 
 
 if __name__ == "__main__":

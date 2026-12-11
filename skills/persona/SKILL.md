@@ -10,7 +10,7 @@ Run only on the person's request. Use `AGENT=claude` in Claude Code or
 `AGENT=codex` in Codex (substitute the word in each command). Do not inspect
 transcripts or agent settings yourself. Only the shareable `card.png` may be
 opened to display it in chat, as described below. Never open or read the private
-SVG, JSON, status, or progress files. Never read local scores through another command.
+SVG, JSON, status, or progress files. Use only the scores printed by the CLI; never inspect private score files.
 
 ## Displaying the result
 
@@ -39,36 +39,37 @@ Preview the exact outgoing fields, substituting only the optional values the
 person supplied (omit their flags when skipped; quote shell arguments safely):
 
 ```sh
-uvx usagectl@0.3.0 persona publish --from AGENT --name NAME --location LOCATION --preview
+uvx usagectl@0.4.0 persona publish --from AGENT --name NAME --location LOCATION --preview
 ```
 
 Show the complete preview and explain that it publishes those fields to the
 public wall. It sends no sessions, excerpts or image. Blank name is Anonymous.
 The site uses a temporary preview domain; published links may break when it
 changes. Ask **OK to publish exactly these fields?** Stop and wait for a new
-message. Only on yes, repeat that exact command with `--confirm` instead of
-`--preview`. The CLI prints the public link and the removal command. Show both.
+message. Keep the `Preview receipt:` printed by the CLI. Only on yes, repeat
+that exact command with `--confirm RECEIPT` instead of `--preview`, using that
+actual receipt. If the preview changed or expired, preview again and ask again. The CLI prints the public link and the removal command. Show both.
 Keep the publication ID for sharing; never open its private deletion receipt,
 print its delete token, or send that token anywhere except through unpublish.
 The person can remove their most recent publication with
-`uvx usagectl@0.3.0 persona unpublish`, or use the printed command for a specific ID.
+`uvx usagectl@0.4.0 persona unpublish`, or use the printed command for a specific ID.
 On no, or if publication fails/offline, keep the saved PNG and the fallback /c
 link. Do not retry an uncertain publish automatically.
 
 Then ask: **Share your card on X or LinkedIn? [x/l/skip]** Stop and wait.
 On skip, stop the sharing flow. On x or l, explain that this opens an editor;
 they click Post themselves. The link contains only the instrument, type,
-source and, only if printed with this card, four scores. A published page also
-contains the name and location they approved. Ask exactly:
+source and the raw shares behind the displayed strengths (Controller is null
+when not measurable). A published page also contains the name and location they approved. Ask exactly:
 **This shares only what's on your card. OK?** Stop and wait.
 Only on yes, run the chosen command (`AGENT` is still claude or codex):
 
 ```sh
-uvx usagectl@0.3.0 persona post --from AGENT --to x
-uvx usagectl@0.3.0 persona post --from AGENT --to linkedin
+uvx usagectl@0.4.0 persona post --from AGENT --to x
+uvx usagectl@0.4.0 persona post --from AGENT --to linkedin
 ```
 
-If publication succeeded, add `--published PUBLICATION_ID` to use its /p link.
+If publication succeeded, add `--published=PUBLICATION_ID` to use its /p link.
 Otherwise the command uses the /c fallback. Repeat only the `Share link:` URL
 printed by the CLI; never guess its source or query fields. The CLI opens the
 default browser through the OS and never clicks Post.
@@ -93,7 +94,7 @@ the post text for pasting. Inspect only this editor. If a card preview still
 does not appear, run:
 
 ```sh
-uvx usagectl@0.3.0 persona copy-card --from AGENT
+uvx usagectl@0.4.0 persona copy-card --from AGENT
 ```
 
 Paste that standard PNG into the same editor with Cmd+V and wait for its
@@ -101,11 +102,11 @@ thumbnail. With no browser tool, guide the person through those steps and wait
 for confirmation. They review the editor and click Post themselves. Never
 click Post, Sign in, Send or any equivalent publishing control.
 
-If offline or the person declines a share link, offer the PNG clipboard option
-and wait for yes. Add `--image-only` to the chosen post command. This copies
-the standard PNG and opens an editor with the post text and no link.
-Paste the card as above and verify it is visible. Do not collect anything or
-upload traces. If opening fails, give the saved PNG path.
+If offline or the person declines a share link, offer the standard PNG clipboard
+option and wait for yes. Use `uvx usagectl@0.4.0 persona copy-card --from AGENT`,
+or give the local PNG path if no clipboard is available. Open no browser and
+make no network request in this offline path. Never read the saved PNG for
+clipboard copying yourself: the CLI uses only the packaged standard asset.
 
 In Codex, if this session already lets commands run outside a sandbox (full
 access), run the `uvx` commands normally, even if approvals are off. In a
@@ -121,7 +122,7 @@ is not consent to read sessions.
    use this pinned version, even when `usagectl` is already installed:
 
    ```sh
-   uvx usagectl@0.3.0 persona --agent AGENT notice
+   uvx usagectl@0.4.0 persona --agent AGENT notice
    ```
 
    Display the whole privacy notice and ask the printed question. Keep the
@@ -137,15 +138,14 @@ is not consent to read sessions.
    Let the agent's normal shell permission check apply; do not pre-approve it.
 
    ```sh
-   uvx usagectl@0.3.0 persona --agent AGENT begin CODE
+   uvx usagectl@0.4.0 persona --agent AGENT begin CODE
    ```
 
    If it returns a card or status folder, show that path and stop labeling.
    If a `PNG:` path is printed, display the card and claim line as described
    above, including the optional sharing question. Never inspect the folder or
-   its private files. Say they can review eligible on-device scores in their
-   own terminal with `uvx usagectl@0.3.0 persona share --from AGENT`. Never run
-   that command in the agent. If the command is still running, wait for it. If
+   its private files. Repeat the score lines exactly, including any close-call
+   or not-enough-to-measure label. If the command is still running, wait for it. If
    its output was lost, retry `begin` with the same code and options. If the
    code expires, show a new notice and ask again. If the CLI says there are too
    few sessions, stop.
@@ -157,8 +157,8 @@ is not consent to read sessions.
    Do not label session length; the CLI measures it.
 
    ```sh
-   uvx usagectl@0.3.0 persona --agent AGENT batch
-   printf '%s\n' '["BD-","EPF"]' | uvx usagectl@0.3.0 persona --agent AGENT label BATCH_ID
+   uvx usagectl@0.4.0 persona --agent AGENT batch
+   printf '%s\n' '["BD-","EPF"]' | uvx usagectl@0.4.0 persona --agent AGENT label BATCH_ID
    ```
 
    Use the ID printed on the `Batch:` line and the actual JSON codes in row
@@ -172,7 +172,7 @@ is not consent to read sessions.
 4. When the CLI says all batches are labeled, run:
 
    ```sh
-   uvx usagectl@0.3.0 persona --agent AGENT finish
+   uvx usagectl@0.4.0 persona --agent AGENT finish
    ```
 
    Wait if the command is still running. If its output was lost, run `finish`
@@ -180,9 +180,12 @@ is not consent to read sessions.
    sides and card paths. Display the PNG inline with the claim line as described
    above. Say that the PNG shows only the type and is the one to
    share. The private SVG shows where their sessions fall on each scale.
-   A provisional card has no reference percentages; don't estimate any. If four shareable numbers are
-   printed, show them exactly as one line and say they come from the simpler
-   on-device method. Then ask whether the person wants the line to share
-   themselves. Wait for their answer. If yes, print only the four-number line.
-   Do not send or copy that score-review line anywhere. If no, stop. When the CLI says the
-   numbers are too thin, do not offer to share them.
+   Repeat the four score lines exactly as printed: side plus strength, with
+   “close call” when present. Scores are available from 20 typed sessions and
+   use the simpler on-device method. The raw shares are what publication sends;
+   the displayed 50–100% strength is not a share of all sessions or a percentile.
+   Agent-labeled letters may disagree with these scores; keep the CLI explanation.
+   If Controller says “not enough to measure”, show no number for that axis;
+   the publication preview sends null in that position. Never invent missing
+   values or estimate reference percentages. Continue with the optional
+   publication question above; no extra permission is needed just to display scores.

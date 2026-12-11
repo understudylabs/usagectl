@@ -124,7 +124,7 @@ class PersonaTest(unittest.TestCase):
         self.assertTrue((self.home / ".usagectl-persona/local/card.png").is_file())
 
     def test_numbers_in_link_only_when_printed_with_card(self):
-        for count, local in ((20, False), (100, False), (100, True)):
+        for count, local in ((20, False), (20, True), (100, False), (100, True)):
             with self.subTest(count=count, local=local):
                 write_sessions(self.home, count)
                 code, _ = self.notice()
@@ -135,7 +135,7 @@ class PersonaTest(unittest.TestCase):
                 with patch.object(social, "open_editor", return_value=0) as editor:
                     self.assertEqual(self.command("post", "--from", "claude", "--to", "x")[0], 0)
                     self.assertEqual(editor.call_args.kwargs["scores"],
-                                     [100, 0, 100, 0] if count == 100 and not local else None)
+                                     [100, 0, 100, 0])
 
 
     def test_notice_and_declines_do_not_read_transcripts(self):
@@ -191,7 +191,8 @@ class PersonaTest(unittest.TestCase):
         with patch.object(sessions, "_short", side_effect=AssertionError("Prepared excerpts for the gateway")):
             full = self.command("begin", second, "--mode", "agent", agent="claude")
         self.assertEqual(empty, (0, "Card or status folder: ~/.usagectl-persona/claude/\n", ""))
-        self.assertEqual(full, (0, empty[1] + "PNG: ~/.usagectl-persona/claude/card.png\n", ""))
+        self.assertIn("Builder 100%\nPair 100%\nController 100%\nSprinter 100%\n", full[1])
+        self.assertNotIn("summaries", full[1])
         with patch.object(sessions, "collect", side_effect=AssertionError("read sessions again")):
             self.assertEqual(self.command("begin", second, agent="claude"), full)
             png_path = self.location / "card.png"
@@ -206,7 +207,7 @@ class PersonaTest(unittest.TestCase):
         self.assertNotIn("summaries", json.loads((self.location / "run.json").read_text()))
         scores = json.loads((self.location / "scores.json").read_text())["scores_by_method"]
         self.assertEqual(scores, {card.REFERENCE_METHOD: [100, 0, 100, 0]})
-        self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1], "100 0 100 0\n")
+        self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1], "Builder 100%\nPair 100%\nController 100%\nSprinter 100%\n")
 
     def test_custom_and_unknown_routes_default_local(self):
         codex = self.home / ".codex"
@@ -227,7 +228,7 @@ class PersonaTest(unittest.TestCase):
             code, _ = self.notice("codex")
             self.assertIn("Ready to label", self.command("begin", code, "--mode", "agent", agent="codex")[1])
 
-    def test_twenty_to_make_a_card_and_no_share_below_one_hundred(self):
+    def test_twenty_sessions_make_a_card_with_all_measured_scores(self):
         write_sessions(self.home, 19)
         self.assertIn("Only 19 typed sessions", self.command(stdin="yes\n", terminal=True)[2])
         self.assertFalse((self.home / ".usagectl-persona/local/card.svg").exists())
@@ -240,13 +241,12 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertIn("The Harmonica", result)
         self.assertIn("Provisional", result)
-        self.assertIn("Too few sessions", result)
-        self.assertNotIn("%", result)
-        self.assertNotIn("%", (self.location / "card.svg").read_text())
+        self.assertIn("Builder 100%", result)
+        self.assertIn("Controller 100%", (self.location / "card.svg").read_text())
         self.assertNotIn("scores", (self.location / "card.json").read_text())
         self.assertNotIn("summaries", json.loads((self.location / "run.json").read_text()))
         ElementTree.parse(self.location / "card.svg")
-        self.assertNotEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[0], 0)
+        self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[0], 0)
 
     def test_retries_preserve_batches_and_results_until_a_new_begin(self):
         write_sessions(self.home, 2 * sessions.BATCH_SIZE)
@@ -340,7 +340,8 @@ class PersonaTest(unittest.TestCase):
                 patch.object(subprocess, "Popen", side_effect=AssertionError("Card started a subprocess")):
             status, result, _ = self.command("finish", agent="claude")
         self.assertEqual(status, 0)
-        self.assertIn("Local rank", result)
+        self.assertIn("Builder 100%", result)
+        self.assertNotIn("Local rank", result)
         self.assertNotIn("Local rank", (self.location / "card.svg").read_text(encoding="utf-8"))
         self.assertEqual((self.location / "card.png").read_bytes(), card.png("EPFS"))
 
@@ -359,7 +360,7 @@ class PersonaTest(unittest.TestCase):
                 self.assertEqual(scores, expected)
                 graphic = (folder / "card.svg").read_text(encoding="utf-8")
                 result = json.loads((folder / "card.json").read_text())["type"]
-                self.assertEqual(graphic, card.svg(result, scores=expected, method=method))
+                self.assertEqual(graphic, card.svg(result, scores=[100, 0, 100, 0]))
                 self.assertEqual((folder / "card.png").read_bytes(), card.png(result))
                 if os.name == "posix":
                     self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
@@ -379,13 +380,19 @@ class PersonaTest(unittest.TestCase):
             self.assertEqual([row.find(f"{SVG_NS}circle") is not None for row in scale_rows(graphic)],
                              [True, True, False, True])
             self.assertIn("No Controller or Free spirit evidence", graphic)
+            self.assertIn("Controller: not enough to measure", graphic)
+            code, public = persona._public_result(folder)
+            self.assertIsNone(public[2])
+            self.assertTrue(all(type(public[index]) is int for index in (0, 1, 3)))
+        result = self.command("publish", "--from", "claude", "--preview")[1]
+        self.assertIsNone(json.loads(result[result.index("{"):])["scores"][2])
 
     def test_share_scores_are_local_even_for_an_agent_card(self):
         self.start(100)
         self.label(100)
         _, summary, _ = self.command("finish", agent="claude")
         self.assertIn("The Harmonica", summary)
-        self.assertIn("100 0 100 0\n", summary)
+        self.assertIn("Builder 100%\nPair 100%\nController 100%\nSprinter 100%\n", summary)
         scores = json.loads((self.location / "scores.json").read_text())["scores_by_method"]
         self.assertEqual(scores, {card.REFERENCE_METHOD: [100, 0, 100, 0], card.METHOD: [0, 0, 0, 0]})
         self.assertNotIn("0 0 0 0", summary)
@@ -393,9 +400,9 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual((status, output), (0, ""))
         self.assertIn("on-device", notice)
         self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n")[1], "")
-        self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1], "100 0 100 0\n")
+        self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1], "Builder 100%\nPair 100%\nController 100%\nSprinter 100%\n")
         self.assertIn("The Violin", self.command(stdin="yes\n", terminal=True)[1])
-        self.assertEqual(self.command("share", stdin="yes\n", terminal=True)[1], "100 0 100 0\n")
+        self.assertEqual(self.command("share", stdin="yes\n", terminal=True)[1], "Builder 100%\nPair 100%\nController 100%\nSprinter 100%\n")
 
     def test_automation_does_not_crowd_out_human_typing(self):
         write_sessions(self.home, 20)
@@ -638,9 +645,10 @@ class PersonaTest(unittest.TestCase):
                         row = scale_rows(card.svg(code, scores=scores, method=method))[index]
                         mark = float(row.find(f"{SVG_NS}line").get("x1"))
                         dot = float(row.find(f"{SVG_NS}circle").get("cx"))
-                        self.assertAlmostEqual(mark, 114 + 1.72 * (100 - limit if index < 3 else limit))
-                        self.assertAlmostEqual(dot, 114 + 1.72 * (100 - score if index < 3 else score))
-                        favored = dot <= mark if index < 3 else dot >= mark
+                        self.assertEqual(mark, 200)
+                        expected = 114 + 86 * score / limit if score < limit else 200 + 86 * (score - limit) / (100 - limit)
+                        self.assertAlmostEqual(dot, expected, places=3)
+                        favored = dot >= mark
                         self.assertEqual(code[index], axis[0] if favored else axis[2])
 
     def test_rounded_session_share_at_a_limit_matches_the_inclusive_side(self):
@@ -670,7 +678,9 @@ class PersonaTest(unittest.TestCase):
                     self.assertEqual(graphic.get("viewBox"), "0 0 400 590")
                     self.assertFalse(re.search(r"\d|Local rank|On-device rules|Agent-labeled",
                                                graphic.find(f"{SVG_NS}desc").text))
-                    self.assertNotRegex(svg, r'<(?:style|text|script|filter)\b|\b(?:style|href)=|url\(')
+                    self.assertNotRegex(svg, r'<(?:style|script|filter)\b|\b(?:style|href)=|url\(')
+                    if kind == "share_svg":
+                        self.assertNotIn("<text", svg)
                     self.assertEqual(hashlib.sha256(svg.encode("utf-8")).hexdigest(), digests[code][kind])
                 self.assertEqual(scale_rows(public), [None] * 4)
                 self.assertTrue(all(row.find(f"{SVG_NS}line") is not None and row.find(f"{SVG_NS}circle") is None

@@ -143,7 +143,7 @@ The skill displays it in chat when the client supports inline images. You can
 optionally publish the card to the public wall, adding a name and location
 (each optional). Persona shows the exact fields and waits for your confirmation
 before sending them. Only the instrument, type, source, optional name/location
-and four on-device numbers, when printed with the card, can be published.
+and the on-device scores shown with every card (20 typed sessions or more) can be published.
 It sends no sessions, excerpts or image. Remove a publication with
 `uvx usagectl persona unpublish`; the private deletion token stays on your device.
 
@@ -156,10 +156,13 @@ A hoodie claim link appears only when its destination is configured. Persona
 never asks for an email address.
 Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
-With at least 100 typed sessions and evidence for all four axes, you may share
-four numbers yourself. The numbers always come from the same on-device rules,
-even when your own agent labels the card. For a terminal review, run
-`uvx usagectl persona share` (add `--from claude` or `--from codex` for a skill run).
+Every card prints one line per axis, such as `Builder 77%`. These strengths
+come from the on-device session shares, even when an agent labels the letters.
+The letters can therefore disagree with a displayed side. A strength below
+55% is a close call. With no multi-message sessions, Controller is “not enough
+to measure”: it has no percentage or marker and publishes as null. Other raw
+shares remain integers from 0 to 100, in Builder, Delegator, Controller,
+Marathoner order. You can review the scores with `uvx usagectl persona share`.
 
 ## Quick start
 
@@ -852,6 +855,25 @@ name the rows that changed most since last week.
 ```
 
 ## FAQ
+
+### What does 77% Builder mean?
+
+The raw Builder share is the percentage of your sampled sessions that built
+something. A raw share of 70%, compared with the provisional line at 35%,
+shows as **Builder 77%**. The percentage describes the strength of that side,
+not a percentile or the raw share. The four raw lines are 35% Builder, 55%
+Delegator, 15% Controller and 40% Marathoner.
+
+Each scale places its line in the middle. The left half maps raw shares from
+0 to the line; the right half maps the line to 100. On the right, strength is
+`50 + 50 × (share − line) / (100 − line)`; on the left it is
+`50 + 50 × (line − share) / line`, rounded to a whole number. Below 55%
+strength the label adds “close call”. Exactly on the line is 50% on the right.
+For raw shares `70 / 20 / 30 / 80`, the labels are Builder 77%, Pair 82%,
+Controller 59% and Marathoner 83%. Agent labels still determine an agent-labelled
+card’s letters and can disagree with these on-device scores. The stored and
+published values stay the raw shares; an unmeasurable Controller is null.
+
 
 <details>
 <summary><b>Is the dollar figure what I pay?</b></summary>

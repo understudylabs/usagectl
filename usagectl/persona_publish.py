@@ -53,8 +53,8 @@ def publish(fields):
         raise ValueError("The publish service returned an invalid receipt. Do not retry automatically.")
     identifier = result.get("id")
     token = result.get("delete_token")
-    if (not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier)
-            or not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{16,512}", token)
+    social.publication_id(identifier)
+    if (not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{16,512}", token)
             or result.get("url") != social.SHARE_BASE + "/p/" + identifier):
         raise ValueError("The publish service returned an invalid receipt. Do not retry automatically.")
     return {"id": identifier, "url": result["url"], "delete_token": token, "card": fields}
@@ -62,8 +62,7 @@ def publish(fields):
 
 def unpublish(receipt):
     identifier = receipt["id"]
-    if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier):
-        raise ValueError("Invalid saved publication ID.")
+    social.publication_id(identifier)
     if not re.fullmatch(r"[A-Za-z0-9._~-]{16,512}", receipt["delete_token"]):
         raise ValueError("Invalid saved deletion token.")
     request = Request(social.SHARE_BASE + "/api/publish/" + identifier,
