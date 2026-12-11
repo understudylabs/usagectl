@@ -93,11 +93,11 @@ least 10 people, the card is provisional and shows sides, not percentages.
 - **Terminal, no model:** run `uvx usagectl persona` for a card made with simpler on-device rules.
 
 The skill uses a pinned `uvx` command and waits for your yes in chat. Persona
-is the only usagectl feature that reads the messages you typed. It samples up
-to 150 typed sessions from the last 90 days and needs at least 20 for a card.
-On a direct route, short excerpts of up to five typed messages per session
-and activity counts go to your agent's provider. Your agent labels the first
-three axes; Persona measures session length locally. Common keys, tokens, emails,
+is the only usagectl feature that reads the messages you typed. On-device scores
+use every typed session from the last 90 days and need at least 20 for a card.
+With agent labeling, short excerpts of up to five typed messages per session
+and activity counts for up to 150 sessions go to your agent's provider. Your
+agent labels the first three axes; Persona measures session length locally. Common keys, tokens, emails,
 usernames in paths and link details beyond the domain are removed by matching
 patterns, which can miss some. Persona sends no session data to Orchestra.
 If your agent reaches an Orchestra gateway that Persona does not recognise, and your agent does the labeling, the excerpts pass through that gateway.
@@ -1103,18 +1103,18 @@ name the rows that changed most since last week.
 
 ### What does 77% Builder mean?
 
-Persona uniformly samples up to 150 eligible sessions across the last 90 days,
-taking the lowest stable hashes of each session's harness and ID. It does not
-reserve slots by week. The same eligible data and window select the same
-sessions on every run.
+On-device scores use every eligible typed session across the last 90 days.
+Agent labeling uses up to 150 of those sessions, taking the lowest stable
+hashes of each session's harness and ID. It does not reserve slots by week.
+The same eligible data and window select the same sessions on every run.
 
-The raw Builder share is the percentage of sampled sessions with recorded tool
+The raw Builder share is the percentage of typed sessions with recorded tool
 calls that led to code, interface, infrastructure or data changes or commits.
 Changes count whether your agent made them directly or an agent it started made
 them, when the logs record the launch or parent session. Linked child evidence
 stays on your device, including when you use agent labeling. Documentation-only
 edits do not count.
-Sessions without tool-call records are not classified as Explorer. If no sampled
+Sessions without tool-call records are not classified as Explorer. If no typed
 session records tool calls, Persona cannot assign an instrument.
 A raw share of 70%, compared with the provisional line at 35%,
 shows as **Builder 77%**. The percentage describes the strength of that side,

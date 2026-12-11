@@ -477,6 +477,75 @@ class PersonaTest(unittest.TestCase):
         self.assertIn("The Violin", self.command(stdin="yes\n", terminal=True)[1])
         self.assertEqual(self.command("share", stdin="yes\n", terminal=True)[1], "Builder 100%\nPair 100%\nController 100%\nSprinter 100%\n")
 
+    def full_period_rows(self, sample_tools=True):
+        rows = [{"id": f"example-{index}", "harness": "codex", "first": f"Synthetic request {index}.",
+                 "later": [], "tools": {}, "files": {}, "commands": {}, "linked_build": [], "turns": 1,
+                 "interrupts": 0, "redirected": False, "active_seconds": 0} for index in range(300)]
+        selected = sessions.sample(rows)
+        sampled_ids = {row["id"] for row in selected}
+        for row in rows:
+            if row["id"] not in sampled_ids:
+                row.update(turns=2, redirected=True, active_seconds=700, tools={"edit": 1}, files={"code": 1})
+        if sample_tools:
+            for index, row in enumerate(selected):
+                row.update(tools={"read": 1})
+                if index < 30:
+                    row.update(tools={"edit": 1}, files={"code": 1})
+        return rows, selected
+
+    def test_terminal_scores_and_type_use_every_typed_session(self):
+        rows, selected = self.full_period_rows()
+        self.assertEqual(card.assess([sessions.local_label(row) for row in selected]), [20, 100, 0, 0])
+        with patch.object(sessions, "collect", return_value=(rows, {})), \
+                patch.object(sessions, "sample", side_effect=AssertionError("Local scoring sampled sessions")):
+            status, result, notice = self.command(stdin="yes\n", terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn("On-device scores use every typed session", notice)
+        self.assertNotIn("Agent labeling uses up to", notice)
+        scores = [60, 50, 100, 50]
+        self.assertIn("\n".join(card.score_lines(scores)), result)
+        self.assertEqual(persona._public_result(self.location.parent / "local"), ("BPCM", scores))
+
+    def test_agent_labels_only_the_stable_sample_but_shows_all_session_scores(self):
+        rows, selected = self.full_period_rows()
+        code, notice = self.notice()
+        self.assertIn("Agent labeling uses up to 150 typed sessions", notice)
+        self.assertIn("On-device scores use every typed session", notice)
+        with patch.object(sessions, "collect", return_value=(rows, {})):
+            self.assertEqual(self.command("begin", code, agent="claude"), (0, "Ready to label 150 typed sessions.\n", ""))
+        for offset in range(0, len(selected), sessions.BATCH_SIZE):
+            status, batch, err = self.command("batch", agent="claude")
+            self.assertEqual((status, err), (0, ""))
+            pending = selected[offset:offset + sessions.BATCH_SIZE]
+            self.assertEqual(json.loads(batch.splitlines()[-1]), [sessions.digest(row) for row in pending])
+            batch_id = batch.splitlines()[0].split()[1]
+            labels = json.dumps(["ED-"] * len(pending))
+            status, output, err = self.command("label", batch_id, agent="claude", stdin=labels)
+            self.assertEqual((status, err), (0, ""))
+            self.assertIn(f"Labeled {offset + len(pending)} of 150 sessions", output)
+        self.assertEqual(self.command("batch", agent="claude"),
+                         (0, "All batches labeled. Run finish to make the card.\n", ""))
+        status, result, err = self.command("finish", agent="claude")
+        self.assertEqual((status, err), (0, ""))
+        scores = [60, 50, 100, 50]
+        self.assertIn("\n".join(card.score_lines(scores)), result)
+        self.assertEqual(persona._public_result(self.location), ("EDFS", scores))
+        _, preview, _ = self.command("publish", "--from", "claude", "--preview")
+        self.assertEqual(json.loads(preview[preview.index("{"):])["scores"], scores)
+        saved = json.loads((self.location / "scores.json").read_text())
+        self.assertEqual(saved["count"], len(rows))
+        self.assertEqual(saved["scores_by_method"][card.METHOD], [0, 100, 0, 0])
+
+    def test_on_device_scoring_can_find_tool_evidence_outside_the_label_sample(self):
+        rows, _ = self.full_period_rows(sample_tools=False)
+        code, _ = self.notice()
+        with patch.object(sessions, "collect", return_value=(rows, {})):
+            status, output, err = self.command("begin", code, agent="claude")
+            self.assertEqual((status, output), (1, ""))
+            self.assertIn(persona.NO_LABEL_BUILD_EVIDENCE.strip(), err)
+            self.assertEqual(self.command(stdin="yes\n", terminal=True)[0], 0)
+        self.assertEqual(persona._public_result(self.location.parent / "local"), ("BPCM", [100, 50, 100, 50]))
+
     def test_automation_does_not_crowd_out_human_typing(self):
         write_sessions(self.home, 20)
         folder = self.home / ".claude/projects/example"

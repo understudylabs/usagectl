@@ -136,6 +136,8 @@ is not consent to read sessions.
 
 Persona reads both Claude Code and Codex logs for either `AGENT` value. `--agent`
 selects the host for labeling and where the result is saved, not the log source.
+On-device scores use every typed session in the last 90 days. Agent labeling
+uses a stable sample of up to 150 of those sessions.
 
 1. Check `command -v uvx`. If missing, ask the person to install `uv`. Always
    use this pinned version, even when `usagectl` is already installed:
@@ -202,7 +204,8 @@ selects the host for labeling and where the result is saved, not the log source.
    share. The private SVG shows where their sessions fall on each scale.
    Repeat the four score lines exactly as printed: side plus strength, with
    “close call” when present. Scores are available from 20 typed sessions and
-   use the simpler on-device method. The raw shares are what publication sends;
+   use the simpler on-device method over all typed sessions in the period.
+   The raw shares are what publication sends;
    the displayed 50–100% strength is not a share of all sessions or a percentile.
    Agent-labeled letters may disagree with these scores; keep the CLI explanation.
    If Controller says “not enough to measure”, show no number for that axis;
