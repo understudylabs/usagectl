@@ -174,9 +174,9 @@ def _has_commit(command, unwrap=True):
 
 def _redirected(text, asked):
     start = " ".join(text.split())[:REDIRECT_WINDOW]
-    if REDIRECT_START.search(start) or REDIRECT.search(start):
+    if REDIRECT.search(start):
         return True
-    return not asked and bool(SHORT_ANSWER.fullmatch(text) or REFUSAL.search(start))
+    return not asked and bool(REDIRECT_START.search(start) or SHORT_ANSWER.fullmatch(text) or REFUSAL.search(start))
 
 
 def _tool(counts, files, commands, name, arguments):
@@ -227,8 +227,8 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     if directory_parent:
         session_id = session_id.removeprefix("agent-")
     parents, children, task_calls = set(), set(), set()
-    aliases, launches, receipts, creations, watched = set(), set(), [], [], {}
-    prompt_ids, prompt_parents, launched_workspaces = set(), set(), []
+    aliases, launches, watched = set(), [], {}
+    prompt_ids, prompt_parents, prompt_sessions = set(), set(), set()
     first_injected_prompt_seen = False
     meta = {}
     timestamps, later = [], []
@@ -270,16 +270,16 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             if kind == "assistant" and payload.get("model") != "<synthetic>":
                 reply = _text(content).strip()
                 if reply and not sidechain:
-                    asked = reply.endswith("?")
+                    asked |= "?" in reply
                 for block in _objects(content):
                     if block.get("type") == "tool_use":
                         asked |= not sidechain and block.get("name") == "AskUserQuestion"
                         if block.get("name") in ("Task", "Agent") and isinstance(block.get("id"), str):
                             task_calls.add(block["id"])
                         if isinstance(block.get("id"), str):
-                            watch = links.watched_call(block.get("name"), block.get("input"), row.get("cwd"))
+                            watch = links.watched_call(block.get("name"), block.get("input"))
                             if watch:
-                                watched[block["id"]] = (*watch, stamp)
+                                watched[block["id"]] = (watch, stamp)
                         if sidechain and not directory_parent:
                             _tool(inline["tools"], inline["files"], inline["commands"], block.get("name"), block.get("input"))
                         else:
@@ -290,18 +290,20 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                     if block.get("type") != "tool_result" or not isinstance(call_id, str) or block.get("is_error"):
                         continue
                     result = row.get("toolUseResult")
+                    if not links.successful(result):
+                        watched.pop(call_id, None)
+                        continue
                     if call_id in watched:
-                        category, value, started = watched.pop(call_id)
-                        if category == "launch":
-                            launches.update(links.launch_result(result))
-                            output = result.get("stdout") if isinstance(result, dict) else None
-                            output = output or _text(block.get("content"))
-                            launches.update(links.launch_result(output))
-                            receipts.append(links.receipt_ids(output))
-                            if started is not None and not (isinstance(result, dict) and result.get("interrupted")):
-                                launched_workspaces.extend((cwd, started) for cwd in links.receipt_workspaces(output))
-                        elif stamp is not None and isinstance(result, dict) and not result.get("interrupted"):
-                            creations.append((category, value, stamp))
+                        watch, started = watched.pop(call_id)
+                        output = result.get("stdout") if isinstance(result, dict) else None
+                        output = output or _text(block.get("content"))
+                        refs, workspaces = links.launch_result(output)
+                        if watch == "native":
+                            native_refs, native_workspaces = links.launch_result(result)
+                            refs.update(native_refs)
+                            workspaces.update(native_workspaces)
+                        if refs or workspaces:
+                            launches.append((refs, workspaces, started))
                     if call_id not in task_calls:
                         continue
                     if isinstance(result, dict) and isinstance(result.get("agentId"), str):
@@ -328,52 +330,50 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             if kind == "response_item" and item == "message" and payload.get("role") == "assistant":
                 reply = _text(content).strip()
                 if reply:
-                    asked = reply.endswith("?")
+                    asked |= "?" in reply
             if kind == "response_item" and item in ("function_call", "custom_tool_call", "local_shell_call",
                                                      "web_search_call", "image_generation_call", "computer_call"):
                 asked |= payload.get("name") == "request_user_input"
                 name = payload.get("name") or item
                 arguments = payload.get("arguments") or payload.get("input") or payload.get("action")
                 if isinstance(payload.get("call_id"), str):
-                    watch = links.watched_call(name, arguments, meta.get("cwd"))
+                    watch = links.watched_call(name, arguments)
                     if watch:
-                        watched[payload["call_id"]] = (*watch, stamp)
+                        watched[payload["call_id"]] = (watch, stamp)
                 _tool(tools, files, commands, name, arguments)
             if kind == "response_item" and item in ("function_call_output", "custom_tool_call_output"):
                 call_id = payload.get("call_id")
                 if isinstance(call_id, str) and call_id in watched:
-                    category, value, started = watched.pop(call_id)
-                    output = payload.get("output")
+                    watch, started = watched.pop(call_id)
+                    output = payload.get("output") if links.successful(payload) else None
                     if isinstance(output, list):
                         output = _text(output)
-                    if category == "launch":
-                        launches.update(links.launch_result(output))
-                        if isinstance(output, str):
-                            launches.update(links.launch_result(re.split(r"\n(?:Final output|Output):\s*\n", output)[-1]))
-                            if not re.search(r"(?m)^Process exited with code (?!0\b)\d+", output):
-                                receipts.append(links.receipt_ids(output))
-                                if started is not None:
-                                    launched_workspaces.extend((cwd, started) for cwd in links.receipt_workspaces(output))
-                    elif stamp is not None and isinstance(output, str) and "Process exited with code 0" in output:
-                        creations.append((category, value, stamp))
+                    if watch == "shell":
+                        output = links.shell_output(output)
+                    elif isinstance(output, str) and links.EXIT.search(output):
+                        output = links.shell_output(output)
+                    refs, workspaces = links.launch_result(output)
+                    if refs or workspaces:
+                        launches.append((refs, workspaces, started))
             if kind == "event_msg" and item == "turn_aborted":
                 interrupts += 1
                 after_interrupt = True
         if user:
             raw = _text(content)
-            if "=== TASK ===" in raw:
-                aliases.update(links.launch_aliases(raw))
-            text = _typed(raw)
             origin = row.get("origin")
             origin_kind = origin.get("kind") if isinstance(origin, dict) else origin
             synthetic = (row.get("isMeta") or row.get("isInjected") or payload.get("isInjected")
                          or isinstance(origin_kind, str) and origin_kind in INJECTED_ORIGINS)
-            injected = (synthetic or text.lower().startswith(INJECTED_PREFIXES) or MACHINE.match(text)
-                        or MACHINE_FIRST.search(text[:4000]) or MACHINE_ENVELOPE.search(text[:4000])
-                        or links.TASK_ID.match(text) or links.PARENT_TASK_ID.match(text))
-            if text and injected and not first_injected_prompt_seen and not INTERRUPT.match(text):
+            envelope = _injected(raw)
+            context_stripped = _without_context(raw)
+            injected = (synthetic or envelope or _injected(context_stripped)
+                        or context_stripped.lower().startswith(INJECTED_PREFIXES))
+            text = "" if injected else _typed(context_stripped)
+            if injected:
+                aliases.update(links.launch_aliases(raw))
+            if context_stripped and injected and not first_injected_prompt_seen and not INTERRUPT.match(raw):
                 first_injected_prompt_seen = True
-                prompt_ids, prompt_parents = links.prompt_task_links(text)
+                prompt_ids, prompt_parents, prompt_sessions = links.prompt_links(context_stripped)
             if not synthetic and INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True
@@ -409,27 +409,33 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
         later = [later[index * (len(later) - 1) // 3] for index in range(4)]
     if directory_parent:
         parents.add(directory_parent)
-    cwd = os.path.normpath(metadata["cwd"]) if "cwd" in metadata else None
-    git = meta.get("git")
-    branch = git.get("branch") if isinstance(git, dict) else meta.get("gitBranch")
     return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
                   "origin": origin, "injected_turns": injected_turns, "parents": parents, "children": children,
-                  "aliases": aliases, "launches": launches, "receipts": receipts, "creations": creations, "cwd": cwd,
-                  "raw_cwd": metadata.get("cwd"), "launched_workspaces": launched_workspaces,
-                  "prompt_ids": prompt_ids, "prompt_parents": prompt_parents,
-                  "branch": branch if isinstance(branch, str) else None, "start": times[0] if times else None,
+                  "aliases": aliases, "launches": launches,
+                  "raw_cwd": metadata.get("cwd"),
+                  "prompt_ids": prompt_ids, "prompt_parents": prompt_parents, "prompt_sessions": prompt_sessions,
+                  "start": times[0] if times else None,
                   "directory_parent": directory_parent, "inline": inline,
                   "template": template, "first": first, "later": later, "redirected": redirected,
                   "active_seconds": active, "interrupts": interrupts,
                   "tools": dict(tools), "files": dict(files), "commands": dict(commands)}
 
 
-def _typed(text):
-    """What the person typed in one user message, without the context blocks around it."""
-    text = INJECTED.sub("", text)
+def _injected(text):
+    return (MACHINE.match(text) or MACHINE_FIRST.search(text[:4000]) or MACHINE_ENVELOPE.search(text)
+            or links.TASK_ID.match(text) or links.PARENT_TASK_ID.match(text) or links.PARENT_SESSION_ID.match(text))
+
+
+def _without_context(text):
+    text = INJECTED.sub("", text).strip()
     if INTERRUPT.match(text):
-        return text.strip()
-    text = TAGGED.sub(lambda block: block[2] if REPLY_TAG.search(block[1]) else "", text)
+        return text
+    return TAGGED.sub(lambda block: block[2] if REPLY_TAG.search(block[1]) else "", text).strip()
+
+
+def _typed(text):
+    if INTERRUPT.match(text):
+        return text
     request = REQUEST.search(text)
     return (text[request.end():] if request else text).strip()
 
@@ -445,8 +451,8 @@ def _build(row):
 
 
 def _credit_children(found, records):
-    explicit, workspace, contextual = {}, {}, {}
-    aliases, envelope_aliases, locations, workspaces, prompt_ids = {}, {}, {}, {}, {}
+    explicit, workspace, fallback = {}, {}, []
+    aliases, native_ids, workspaces, prompt_ids = {}, {}, {}, {}
 
     def claim(target, child, parent, method):
         if child != parent and child in records and parent in records:
@@ -456,58 +462,46 @@ def _credit_children(found, records):
         key = harness, identifier
         for alias in row["aliases"] | {identifier.lower()}:
             aliases.setdefault(alias, set()).add(key)
-        for alias in row["aliases"]:
-            envelope_aliases.setdefault(alias, set()).add(key)
+        native_ids.setdefault((harness, identifier.lower()), set()).add(key)
         for reference in row["prompt_ids"]:
             prompt_ids.setdefault(reference, set()).add(key)
         if row["raw_cwd"] and row["start"] is not None:
             workspaces.setdefault(row["raw_cwd"], []).append(key)
-        if row["cwd"] and row["start"] is not None:
-            locations.setdefault(("worktree", row["cwd"]), []).append(key)
-            if row["branch"]:
-                locations.setdefault(("branch", (row["cwd"], row["branch"])), []).append(key)
         for parent in row["parents"]:
             claim(explicit, key, (harness, parent), "sidechain" if parent == row["directory_parent"] else "parent metadata")
         for child in row["children"]:
             claim(explicit, (harness, child), key, "task result")
     for key, row in records.items():
+        for reference in row["prompt_sessions"]:
+            matches = native_ids.get((key[0], reference), ())
+            if len(matches) == 1:
+                parent, = matches
+                claim(explicit, key, parent, "parent session prompt")
         for reference in row["prompt_parents"]:
             matches = prompt_ids.get(reference, ())
             if len(matches) == 1:
                 parent, = matches
                 claim(explicit, key, parent, "parent prompt")
-        for reference in row["launches"]:
-            matches = aliases.get(reference, ())
+        for references, paths, started in row["launches"]:
+            matches = {child for ref in references for child in aliases.get(ref, ()) if child != key}
             if len(matches) == 1:
                 child, = matches
                 claim(explicit, child, key, "spawn result")
-        for receipt in row["receipts"]:
-            matches = {child for reference in receipt for child in envelope_aliases.get(reference, ()) if child != key}
-            if len(matches) == 1:
-                child, = matches
-                claim(explicit, child, key, "spawn result")
-        for category, value, stamp in row["creations"]:
-            for child in locations.get((category, value), ()):
-                if records[child]["start"] >= stamp:
-                    claim(contextual, child, key, category)
-    for key, row in records.items():
-        for cwd, started in row["launched_workspaces"]:
-            matches = [child for child in workspaces.get(cwd, ()) if child != key
-                       and records[child]["start"] >= started and child not in explicit]
-            if len(matches) == 1:
-                claim(workspace, matches[0], key, "launch workspace")
+            elif not matches and len(paths) == 1 and started is not None:
+                fallback.append((key, next(iter(paths)), started))
+    for key, cwd, started in fallback:
+        matches = [child for child in workspaces.get(cwd, ()) if child != key and records[child]["start"] >= started]
+        if len(matches) == 1 and matches[0] not in explicit:
+            claim(workspace, matches[0], key, "launch workspace")
     linked = {}
-    for child, parents in {**contextual, **workspace, **explicit}.items():
+    for child, parents in {**workspace, **explicit}.items():
         if len(parents) == 1:
             (parent, methods), = parents.items()
             linked.setdefault(parent, []).append((child, methods))
-            if child in explicit or child in workspace:
-                found.pop(child, None)
+            found.pop(child, None)
     for key, row in found.items():
         todo = list(linked.get(key, ()))
         seen = {key}
-        edits = Counter(row["files"]) + row["inline"]["files"]
-        child_tools = Counter(row["inline"]["tools"])
         builder_links = {"sidechain"} if _build(row["inline"]) else set()
         while todo:
             child, methods = todo.pop()
@@ -515,19 +509,11 @@ def _credit_children(found, records):
                 continue
             seen.add(child)
             evidence = records[child]
-            edits.update(evidence["files"])
-            edits.update(evidence["inline"]["files"])
-            child_tools["edit"] += evidence["tools"].get("edit", 0) + evidence["inline"]["tools"].get("edit", 0)
             if _build(evidence) or _build(evidence["inline"]):
                 builder_links.update(methods)
-                if evidence["commands"].get("commit") or evidence["inline"]["commands"].get("commit"):
-                    child_tools["shell"] += 1
             todo.extend((grandchild, methods) for grandchild, _ in linked.get(child, ()))
         row["linked_build"] = sorted(builder_links)
         row["builder_gain"] = bool(builder_links) and not _build(row)
-        if any(child_tools.values()):
-            row["files"] = dict(edits)
-            row["tools"] = dict(Counter(row["tools"]) + child_tools)
 
 
 def collect(home, env, now, include_excerpts=True):
@@ -575,8 +561,8 @@ def collect(home, env, now, include_excerpts=True):
     typed = []
     for row in found.values():
         template = row.pop("template")
-        for key in ("parents", "children", "aliases", "launches", "receipts", "creations", "cwd", "branch", "start",
-                    "directory_parent", "inline", "raw_cwd", "launched_workspaces", "prompt_ids", "prompt_parents"):
+        for key in ("parents", "children", "aliases", "launches", "start", "directory_parent", "inline", "raw_cwd",
+                    "prompt_ids", "prompt_parents", "prompt_sessions"):
             row.pop(key)
         if firsts[template] >= TEMPLATE_REPEATS:
             stats["repeated_template"] += 1
@@ -620,7 +606,6 @@ def digest(row):
     return {"turns": row["turns"], "minutes": round(row["active_seconds"] / 60, 1),
             "interruptions": row["interrupts"],
             "tools": row["tools"], "files": row["files"], "commands": row["commands"],
-            "linked_build": bool(row["linked_build"]),
             "first": row["first"], "later": row["later"]}
 
 
@@ -628,9 +613,9 @@ def length_label(row):
     return "M" if row["active_seconds"] >= 600 or row["turns"] >= 8 else "S"
 
 
-def local_label(row):
+def local_label(row, *, include_linked=True):
     turns = row["turns"]
-    build = bool(row.get("linked_build")) or _build(row)
+    build = (include_linked and bool(row.get("linked_build"))) or _build(row)
     pair = turns > 1
     steered = row["interrupts"] or row["redirected"]
     return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (

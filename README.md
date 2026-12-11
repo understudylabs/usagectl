@@ -861,7 +861,9 @@ name the rows that changed most since last week.
 The raw Builder share is the percentage of sampled sessions with recorded tool
 calls that led to code, interface, infrastructure or data changes or commits.
 Changes count whether your agent made them directly or an agent it started made
-them, when the logs record the link. Documentation-only edits do not count.
+them, when the logs record the launch or parent session. Linked child evidence
+stays on your device, including when you use agent labeling. Documentation-only
+edits do not count.
 Sessions without tool-call records are not classified as Explorer. If no sampled
 session records tool calls, Persona cannot assign an instrument.
 A raw share of 70%, compared with the provisional line at 35%,
@@ -876,8 +878,10 @@ Each scale places its line in the middle. The left half maps raw shares from
 strength the label adds “close call”. Exactly on the line is 50% on the right.
 For raw shares `70 / 20 / 30 / 80`, the labels are Builder 77%, Pair 82%,
 Controller 59% and Marathoner 83%. Agent labels still determine an agent-labelled
-card’s letters and can disagree with these on-device scores. The stored and
-published values stay the raw shares; an unmeasurable Controller is null.
+card’s letters (with linked Builder credit applied on-device) and can disagree
+with the on-device scores. Stored and published values stay the raw shares;
+an unmeasurable Controller is null. Existing shares are not recalculated or
+reinterpreted on upgrade. Start a fresh run to score with the updated rules.
 
 
 <details>

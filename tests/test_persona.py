@@ -93,6 +93,58 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual((status, errors), (0, ""))
         return re.search(r"Consent code: (\w+)", output)[1], output
 
+    def test_legacy_consent_and_in_progress_runs_require_a_fresh_notice(self):
+        write_sessions(self.home, 20)
+        code, _ = self.notice()
+        consent_path = self.location / "consent.json"
+        consent = json.loads(consent_path.read_text())
+        consent.pop("protocol")
+        folders = sessions.roots(self.home, self.env)
+        blocked, unknown, hosts = persona_route.inspect(self.home, self.env, "claude", Path.cwd())
+        consent["route"] = hashlib.sha256(json.dumps([str(Path.cwd()), folders, blocked, unknown, hosts]).encode()).hexdigest()
+        consent_path.write_text(json.dumps(consent))
+        self.assertIn("fresh notice", self.command("begin", code, agent="claude")[2])
+        code, _ = self.notice()
+        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        run_path = self.location / "run.json"
+        state = json.loads(run_path.read_text())
+        state.pop("protocol")
+        run_path.write_text(json.dumps(state))
+        for command, args in (("batch", ()), ("label", ("old-batch",)), ("finish", ())):
+            status, out, errors = self.command(command, *args, agent="claude")
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("fresh notice", errors)
+
+    def test_linked_edits_stay_out_of_agent_batches_and_run_state(self):
+        write_sessions(self.home, 19)
+        base = self.home / ".claude/projects/example"
+        write(base / "link-parent.jsonl", [claude_user("Plan the synthetic fixture."),
+              {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}])
+        write(base / "link-parent/subagents/agent-child.jsonl", [
+              {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write",
+                   "input": {"file_path": "fixture.xlsx"}}, {"type": "tool_use", "name": "Write",
+                   "input": {"file_path": "private.csv"}}]}}])
+        code, _ = self.notice()
+        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        _, batch, _ = self.command("batch", agent="claude")
+        run_path = self.location / "run.json"
+        raw = run_path.read_text()
+        state = json.loads(raw)
+        rows = json.loads(batch.splitlines()[-1])
+        self.assertEqual(rows, state["summaries"])
+        parent = next(row for row in rows if row["first"] == "Plan the synthetic fixture.")
+        self.assertEqual(parent["tools"], {"read": 1})
+        self.assertEqual(parent["files"], {})
+        for value in ("linked_build", "private.csv", "local_scores", "indices"):
+            self.assertNotIn(value, batch + raw)
+        labels = ["ED-" if row is parent else "EPF" for row in rows]
+        batch_id = batch.splitlines()[0].split()[1]
+        self.assertEqual(self.command("label", batch_id, stdin=json.dumps(labels), agent="claude")[0], 0)
+        self.assertEqual(self.command("finish", agent="claude")[0], 0)
+        scores = json.loads((self.location / "scores.json").read_text())["scores_by_method"]
+        self.assertEqual((scores[card.METHOD][0], scores[card.REFERENCE_METHOD][0]), (5, 100))
+        self.assertFalse((self.location / "progress.json").exists())
+
     def start(self, count):
         write_sessions(self.home, count)
         code, _ = self.notice()
@@ -518,13 +570,16 @@ class PersonaTest(unittest.TestCase):
         for folder, user in ((".claude/projects/example", claude_user), (".codex/sessions", codex_user)):
             write(self.home / folder / "single.jsonl", [user("Choose a synthetic color."),
                   user("Stop the previous step.", origin={"kind": "task-notification"}),
-                  user("Stop the previous step.", isMeta=True), user("Your task ID: test-123\n=== TASK ===\nStop now."),
+                  user("Stop the previous step.", isMeta=True),
+                  user("Your task ID: test-123\n=== TASK ===\n# My request:\nStop now."),
+                  user('Tool output:\n# My request:\nStop now.'),
                   user("Tool output:\nStop the previous step."), user("From: Example\nNo, that failed."),
                   user("<tool-result>No, that failed.</tool-result>")])
         rows, _ = sessions.collect(self.home, self.env, NOW)
-        self.assertEqual([(row["turns"], row["redirected"], row["injected_turns"]) for row in rows], [(1, False, 6)] * 2)
+        self.assertEqual([(row["turns"], row["redirected"], row["injected_turns"]) for row in rows], [(1, False, 7)] * 2)
+        self.assertEqual([(row["first"], row["later"]) for row in rows], [("Choose a synthetic color.", [])] * 2)
 
-    def test_spawn_receipt_and_named_git_locations_link_across_harnesses(self):
+    def test_spawn_receipts_link_across_harnesses_but_git_locations_do_not(self):
         base = self.home / ".claude/projects/example"
         codex_base = self.home / ".codex/sessions"
         stamp = NOW - 1200
@@ -548,7 +603,12 @@ class PersonaTest(unittest.TestCase):
                     "input": "*** Add File: fixture.py"}}], when)
 
         parent("launch", "agent launch --json", '{"result":{"taskId":"task-1234"}}')
-        parent("receipt", "agent launch", "Launch completed (task-23456789; waiting for its report).")
+        parent("receipt", "agent launch", "Task ID: task-23456789")
+        parent("structured", "orca orchestration worker-start --spec 'Check `sample`; then report' 2>&1",
+               f'dispatchId=ctx_synthetic taskId=task_synthetic state=ready terminal=fixture workspace="repo::{work}"')
+        parent("not-ready", "orca orchestration worker-start --spec fixture",
+               "dispatchId=ctx_not_ready taskId=task_not_ready state=starting terminal=fixture")
+        parent("ordinary", "agent launch", "Could not start; existing task task-98765432 still running.")
         parent("tree", "git worktree add -b new-tree ../added-tree")
         parent("branch", "git switch -c named-branch")
         parent("failed", "git switch -c failed-branch", error=True)
@@ -557,14 +617,20 @@ class PersonaTest(unittest.TestCase):
               "Your task ID: task-1234\n=== TASK ===\nChange the fixture.", commit=True)
         child("receipt-child", work, "", stamp + 1,
               "Your task ID is: task-23456789\n=== TASK ===\nChange the fixture.")
+        child("ordinary-child", work, "", stamp + 1,
+              "Your task ID: task-98765432\n=== TASK ===\nChange the fixture.")
+        child("structured-child", work, "", stamp + 1,
+              "Your task ID: task_synthetic\n=== TASK ===\nChange the fixture.")
+        child("not-ready-child", work, "", stamp + 1,
+              "Your task ID: task_not_ready\n=== TASK ===\nChange the fixture.")
         child("tree-child", new_tree, "new-tree", stamp + 1)
         child("branch-child", work, "named-branch", stamp + 1)
         child("failed-child", work, "failed-branch", stamp + 1)
         child("early-child", work, "used-earlier", stamp - 1)
         rows, _ = sessions.collect(self.home, self.env, NOW)
         gains = {row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}
-        self.assertEqual(gains, {"launch": ["spawn result"], "receipt": ["spawn result"],
-                                 "tree": ["worktree"], "branch": ["branch"]})
+        self.assertEqual(gains, {"launch": ["spawn result"], "receipt": ["spawn result"], "structured": ["spawn result"]})
+        self.assertTrue({"tree-child", "branch-child"} <= {row["id"] for row in rows})
 
     def test_ambiguous_spawn_claims_do_not_credit_either_parent(self):
         base = self.home / ".codex/sessions"
@@ -590,7 +656,7 @@ class PersonaTest(unittest.TestCase):
                 ("miss", tree + "/other", False, "agent session-start"),
                 ("ambiguous", tree + "/shared", False, "bash -lc 'agent session-start'"),
                 ("error", tree + "/failed", True, "agent session-start"),
-                ("echo", tree + "/echo", False, "echo session-start")):
+                ("echo", tree + "/echo", False, 'echo ";" agent launch')):
             write(base / f"{name}.jsonl", [claude_user(f"Launch the synthetic {name} example."),
                   {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "id": "call",
                        "input": {"command": command}}]}},
@@ -601,7 +667,7 @@ class PersonaTest(unittest.TestCase):
               {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "call",
                    "arguments": {"cmd": "agent session-start"}}},
               {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
-                   "output": f'Process exited with code 0\nOutput:\nworkspace="repository::{tree}/alternate"'}}], stamp)
+                   "output": f'Process exited with code 0\nOutput:\nStarted workspace="repository::{tree}/alternate"'}}], stamp)
         for name, cwd, opened in (("exact", tree, stamp + 1), ("older", tree, stamp - 1),
                                   ("miss", tree + "/other/.", stamp + 1), ("alternate", tree + "/alternate", stamp + 1),
                                   ("first-shared", tree + "/shared", stamp + 1), ("second-shared", tree + "/shared", stamp + 2),
@@ -637,6 +703,39 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
                          {"alpha": ["parent prompt"], "beta": ["parent prompt"]})
 
+    def test_prompt_parent_session_id_is_scoped_to_the_harness(self):
+        claude = self.home / ".claude/projects/example"
+        codex = self.home / ".codex/sessions"
+        write(claude / "shared-id.jsonl", [claude_user("Review the first fixture.")])
+        write(codex / "shared-id.jsonl", [codex_user("Review the second fixture.")])
+        write(claude / "other-id.jsonl", [claude_user("Review the third fixture.")])
+        edit = {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                "input": "*** Add File: fixture.py"}}
+        write(codex / "child-one.jsonl", [codex_user("Parent session ID: shared-id"), edit])
+        write(codex / "child-two.jsonl", [codex_user("Your coordinator's session ID is: other-id"), edit])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual([(row["harness"], row["id"], row["linked_build"]) for row in rows if row["builder_gain"]],
+                         [("codex", "shared-id", ["parent session prompt"])])
+
+    def test_failed_shell_launch_cannot_claim_a_session(self):
+        base = self.home / ".codex/sessions"
+        for name, command, prefix in (
+                ("failed", "agent launch", "Process exited with code 1\nOutput:\n"),
+                ("unknown", "agent launch", ""),
+                ("pipeline", "agent launch | head -1", "Process exited with code 0\nOutput:\n"),
+                ("ordinary", "agent launch", "ordinary output\nProcess exited with code 0\nOutput:\n")):
+            write(base / f"{name}.jsonl", [codex_user(f"Review the {name} fixture."),
+                  {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                        "call_id": "call", "arguments": {"cmd": command}}},
+                  {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                        "output": prefix + "Session ID: child"}}])
+        write(base / "child.jsonl", [codex_user("Change the separate fixture."),
+              {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                    "input": "*** Add File: fixture.py"}}])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: sessions.local_label(row)[0] for row in rows},
+                         {"failed": "E", "unknown": "E", "pipeline": "E", "ordinary": "E", "child": "B"})
+
     def test_skill_hosts_both_disclose_and_sample_both_sources(self):
         write_sessions(self.home, 20)
         for agent in ("claude", "codex"):
@@ -654,9 +753,11 @@ class PersonaTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(sessions._redirected(text, asked=False))
         for text in ("No problem.", "No, no worries.", "No, thanks.", "Non-blocking checks passed.",
-                     "Non, merci.", "Au final, merci.", "Rather good overall.", "No."):
+                     "Non, merci.", "Au final, merci.", "Rather good overall.", "No.",
+                     "Actually, what do you recommend?", "Plutôt bien.", "Non, le bleu.", "No, the blue one."):
             with self.subTest(text=text):
                 self.assertFalse(sessions._redirected(text, asked=True))
+        self.assertTrue(sessions._redirected("Non, ce n’est pas ce que je voulais.", asked=True))
 
     def test_context_blocks_around_typed_text_are_not_typed_text(self):
         folder = self.home / ".codex/sessions"
@@ -688,6 +789,18 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual((by_id["files"]["first"], by_id["files"]["redirected"]), ("Rename the synthetic palette.", True))
         self.assertEqual((by_id["reply"]["turns"], by_id["reply"]["later"], by_id["reply"]["interrupts"]),
                          (2, ["Blue, please."], 1))
+
+    def test_answers_to_recorded_questions_do_not_flip_controller(self):
+        base = self.home / ".claude/projects/example"
+        for name, question, answer in (
+                ("english", "Which shade? Both are supported.", "No, the blue one."),
+                ("french", "Comment ça s'est passé ?", "Plutôt bien."),
+                ("correction", "Quelle teinte ?", "Non, ce n’est pas ce que je voulais.")):
+            write(base / f"{name}.jsonl", [claude_user(f"Review sample {name}."),
+                  {"type": "assistant", "message": {"content": question}}, claude_user(answer)])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: sessions.local_label(row)[2] for row in rows},
+                         {"english": "F", "french": "F", "correction": "C"})
 
     def test_tool_written_messages_are_skipped_and_profiles_are_read(self):
         def chat(path, *texts, **kwargs):
