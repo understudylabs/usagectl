@@ -9,6 +9,12 @@ import shlex
 LAUNCH_HEADER = re.compile(r"(?im)^Your (?:task ID|[\w-]+ session ID)\s*(?:is)?\s*:\s*([^\s]+)")
 LAUNCH_RECEIPT = re.compile(r"(?im)^\s*(?:task|dispatch|(?:agent )?session)(?: id)?\s*:\s*([^\s]+)\s*$")
 DISPATCH_ARGUMENT = re.compile(r"(?i)\B--dispatch-id\s+([a-z0-9_:-]{4,128})\b")
+TASK_ID = re.compile(r"(?im)^(?:Your )?(?:task|dispatch)[ _-]ID[ \t]*(?:is[ \t]*)?[:=][ \t]*(\S+)")
+PARENT_TASK_ID = re.compile(
+    r"(?im)^(?:Your )?(?:parent|coordinator)(?:['’]s)?[ _-](?:task|dispatch)(?:[ _-]ID)?"
+    r"[ \t]*(?:is[ \t]*)?[:=][ \t]*(\S+)")
+WORKSPACE = re.compile(r'''(?m)(?:^|[ \t])workspace=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\r\n]+?))'''
+                       r"(?=[ \t]+(?:[\w-]+=|\|)|[ \t]*\r?$)")
 IDENTIFIER = re.compile(r"[a-z0-9_:-]{4,128}", re.IGNORECASE)
 RECEIPT_ID = re.compile(r"(?<![a-z0-9_:-])[a-z0-9_:-]{10,128}(?![a-z0-9_:-])", re.IGNORECASE)
 LAUNCH = re.compile(r"(?:^|[-_])(?:spawn|launch|start)(?:$|[-_])")
@@ -26,6 +32,26 @@ def launch_aliases(text):
             values.update(match[1].lower() for match in DISPATCH_ARGUMENT.finditer(header))
         return values
     return set()
+
+
+def prompt_task_links(text):
+    header, separator, _ = text.partition("=== TASK ===")
+    own = {value for match in TASK_ID.finditer(header) if (value := identifier(match[1]))}
+    parents = {value for match in PARENT_TASK_ID.finditer(header) if (value := identifier(match[1]))}
+    if separator and own:
+        own.update(match[1].lower() for match in DISPATCH_ARGUMENT.finditer(header))
+    return own, parents
+
+
+def receipt_workspaces(text):
+    if not isinstance(text, str):
+        return set()
+    paths = set()
+    for match in WORKSPACE.finditer(text):
+        selector, delimiter, cwd = next(value for value in match.groups() if value is not None).partition("::")
+        if selector and delimiter and os.path.isabs(cwd):
+            paths.add(cwd)
+    return paths
 
 
 def _arguments(arguments):

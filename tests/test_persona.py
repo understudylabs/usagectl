@@ -580,6 +580,57 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual({row["id"]: sessions.local_label(row)[0] for row in rows},
                          {"first-parent": "E", "other-parent": "E", "child": "B"})
 
+    def test_launch_workspace_requires_exact_recorded_cwd_and_unambiguous_child(self):
+        base = self.home / ".claude/projects/example"
+        codex_base = self.home / ".codex/sessions"
+        stamp = NOW - 1200
+        tree = str(self.home / "space in workspace")
+        for name, cwd, error in (("exact", tree, False), ("miss", tree + "/other", False),
+                                 ("ambiguous", tree + "/shared", False), ("error", tree + "/failed", True)):
+            write(base / f"{name}.jsonl", [claude_user(f"Launch the synthetic {name} example."),
+                  {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "id": "call",
+                       "input": {"command": "agent session-start"}}]}},
+                  {"type": "user", "timestamp": stamp + 10, "message": {"content": [{"type": "tool_result",
+                       "tool_use_id": "call", "is_error": error}]},
+                   "toolUseResult": {"stdout": f"Started workspace=repository::{cwd} status=ready"}}], stamp)
+        write(codex_base / "codex-parent.jsonl", [codex_user("Launch the alternate example."),
+              {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "call",
+                   "arguments": {"cmd": "agent session-start"}}},
+              {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                   "output": f'Process exited with code 0\nOutput:\nworkspace="repository::{tree}/alternate"'}}], stamp)
+        for name, cwd, opened in (("exact", tree, stamp + 1), ("older", tree, stamp - 1),
+                                  ("miss", tree + "/other/.", stamp + 1), ("alternate", tree + "/alternate", stamp + 1),
+                                  ("first-shared", tree + "/shared", stamp + 1), ("second-shared", tree + "/shared", stamp + 2),
+                                  ("failed", tree + "/failed", stamp + 1)):
+            write(codex_base / f"child-{name}.jsonl", [
+                {"type": "session_meta", "payload": {"id": f"child-{name}", "cwd": cwd}},
+                codex_user(f"Implement example {name}."),
+                {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                      "arguments": {"cmd": "git commit -m fixture"}}}], opened)
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
+                         {"exact": ["launch workspace"], "codex-parent": ["launch workspace"]})
+        self.assertNotIn("child-exact", {row["id"] for row in rows})
+
+    def test_first_injected_prompt_can_record_parent_task_or_dispatch_id(self):
+        base = self.home / ".claude/projects/example"
+        codex_base = self.home / ".codex/sessions"
+        read = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}
+        for name in ("alpha", "beta", "unrelated"):
+            write(base / f"{name}.jsonl", [claude_user(f"Your task ID: task-{name}\n"
+                  f"Your dispatch ID: dispatch-{name}\n=== TASK ===\nReview the fixture."),
+                  claude_user(f"Handle the synthetic {name} example."), read])
+        for name, header in (("alpha", "Parent task ID: task-alpha"), ("beta", "Your parent dispatch ID is: dispatch-beta"),
+                             ("unrelated", "Your task ID: task-child\n=== TASK ===\nParent task ID: task-unrelated"),
+                             ("later", "Parent task ID: task-unrelated")):
+            write(codex_base / f"{name}.jsonl", [
+                *([codex_user("Start a separate synthetic task.")] if name == "later" else []), codex_user(header),
+                {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                     "input": "*** Add File: fixture.py"}}])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
+                         {"alpha": ["parent prompt"], "beta": ["parent prompt"]})
+
     def test_skill_hosts_both_disclose_and_sample_both_sources(self):
         write_sessions(self.home, 20)
         for agent in ("claude", "codex"):
