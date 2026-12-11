@@ -47,7 +47,8 @@ def assess(labels):
     scores = []
     for index, axis in enumerate(AXES):
         eligible = [code[index] for code in labels if code[index] in (axis[0], axis[2])]
-        scores.append((200 * eligible.count(axis[0]) + len(eligible)) // (2 * len(eligible)) if eligible else 0)
+        scores.append((200 * eligible.count(axis[0]) + len(eligible)) // (2 * len(eligible))
+                      if eligible else None if index == 0 else 0)
     return scores
 
 

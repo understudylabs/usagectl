@@ -858,11 +858,24 @@ name the rows that changed most since last week.
 
 ### What does 77% Builder mean?
 
-The raw Builder share is the percentage of your sampled sessions that built
-something. A raw share of 70%, compared with the provisional line at 35%,
+Persona uniformly samples up to 150 eligible sessions across the last 90 days,
+taking the lowest stable hashes of each session's harness and ID. It does not
+reserve slots by week. The same eligible data and window select the same
+sessions on every run.
+
+The raw Builder share is the percentage of sampled sessions with recorded tool
+calls that led to code, interface, infrastructure or data changes or commits.
+Changes count whether your agent made them directly or an agent it started made
+them, when the logs record the launch or parent session. Linked child evidence
+stays on your device, including when you use agent labeling. Documentation-only
+edits do not count.
+Sessions without tool-call records are not classified as Explorer. If no sampled
+session records tool calls, Persona cannot assign an instrument.
+A raw share of 70%, compared with the provisional line at 35%,
 shows as **Builder 77%**. The percentage describes the strength of that side,
 not a percentile or the raw share. The four raw lines are 35% Builder, 55%
-Delegator, 15% Controller and 40% Marathoner.
+Delegator, 15% Controller and 40% Marathoner. Persona rounds each raw share to
+the nearest whole percent before comparing it with its line.
 
 Each scale places its line in the middle. The left half maps raw shares from
 0 to the line; the right half maps the line to 100. On the right, strength is
@@ -871,8 +884,10 @@ Each scale places its line in the middle. The left half maps raw shares from
 strength the label adds “close call”. Exactly on the line is 50% on the right.
 For raw shares `70 / 20 / 30 / 80`, the labels are Builder 77%, Pair 82%,
 Controller 59% and Marathoner 83%. Agent labels still determine an agent-labelled
-card’s letters and can disagree with these on-device scores. The stored and
-published values stay the raw shares; an unmeasurable Controller is null.
+card’s letters (with linked Builder credit applied on-device) and can disagree
+with the on-device scores. Stored and published values stay the raw shares;
+an unmeasurable Controller is null. Existing shares are not recalculated or
+reinterpreted on upgrade. Start a fresh run to score with the updated rules.
 
 
 <details>

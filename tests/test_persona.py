@@ -43,7 +43,7 @@ def write_sessions(home, count):
     for index in range(count):
         word = chr(103 + index // 20) + chr(103 + index % 20)
         first = word + " Build a synthetic color picker. " + (UNTRUSTED if index == 0 else "")
-        later = "Use blue rather than the red option."
+        later = "Undo that change and use blue."
         stamp = NOW - 3600 - (index % 80) * 86400
         if index % 2:
             rows = [claude_user(first, entrypoint="sdk-ts"),
@@ -92,6 +92,58 @@ class PersonaTest(unittest.TestCase):
         status, output, errors = self.command("notice", agent=agent)
         self.assertEqual((status, errors), (0, ""))
         return re.search(r"Consent code: (\w+)", output)[1], output
+
+    def test_legacy_consent_and_in_progress_runs_require_a_fresh_notice(self):
+        write_sessions(self.home, 20)
+        code, _ = self.notice()
+        consent_path = self.location / "consent.json"
+        consent = json.loads(consent_path.read_text())
+        consent.pop("protocol")
+        folders = sessions.roots(self.home, self.env)
+        blocked, unknown, hosts = persona_route.inspect(self.home, self.env, "claude", Path.cwd())
+        consent["route"] = hashlib.sha256(json.dumps([str(Path.cwd()), folders, blocked, unknown, hosts]).encode()).hexdigest()
+        consent_path.write_text(json.dumps(consent))
+        self.assertIn("fresh notice", self.command("begin", code, agent="claude")[2])
+        code, _ = self.notice()
+        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        run_path = self.location / "run.json"
+        state = json.loads(run_path.read_text())
+        state.pop("protocol")
+        run_path.write_text(json.dumps(state))
+        for command, args in (("batch", ()), ("label", ("old-batch",)), ("finish", ())):
+            status, out, errors = self.command(command, *args, agent="claude")
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("fresh notice", errors)
+
+    def test_linked_edits_stay_out_of_agent_batches_and_run_state(self):
+        write_sessions(self.home, 19)
+        base = self.home / ".claude/projects/example"
+        write(base / "link-parent.jsonl", [claude_user("Plan the synthetic fixture."),
+              {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}])
+        write(base / "link-parent/subagents/agent-child.jsonl", [
+              {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write",
+                   "input": {"file_path": "fixture.xlsx"}}, {"type": "tool_use", "name": "Write",
+                   "input": {"file_path": "private.csv"}}]}}])
+        code, _ = self.notice()
+        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        _, batch, _ = self.command("batch", agent="claude")
+        run_path = self.location / "run.json"
+        raw = run_path.read_text()
+        state = json.loads(raw)
+        rows = json.loads(batch.splitlines()[-1])
+        self.assertEqual(rows, state["summaries"])
+        parent = next(row for row in rows if row["first"] == "Plan the synthetic fixture.")
+        self.assertEqual(parent["tools"], {"read": 1})
+        self.assertEqual(parent["files"], {})
+        for value in ("linked_build", "private.csv", "local_scores", "indices"):
+            self.assertNotIn(value, batch + raw)
+        labels = ["ED-" if row is parent else "EPF" for row in rows]
+        batch_id = batch.splitlines()[0].split()[1]
+        self.assertEqual(self.command("label", batch_id, stdin=json.dumps(labels), agent="claude")[0], 0)
+        self.assertEqual(self.command("finish", agent="claude")[0], 0)
+        scores = json.loads((self.location / "scores.json").read_text())["scores_by_method"]
+        self.assertEqual((scores[card.METHOD][0], scores[card.REFERENCE_METHOD][0]), (5, 100))
+        self.assertFalse((self.location / "progress.json").exists())
 
     def start(self, count):
         write_sessions(self.home, count)
@@ -390,7 +442,8 @@ class PersonaTest(unittest.TestCase):
     def test_no_controller_dot_when_no_session_has_several_messages(self):
         for index in range(20):
             first = f"{chr(103 + index)} Build a synthetic color picker. " + (UNTRUSTED if index == 0 else "")
-            write(self.home / f".claude/projects/example/{index}.jsonl", [claude_user(first, entrypoint="sdk-ts")])
+            write(self.home / f".claude/projects/example/{index}.jsonl", [claude_user(first, entrypoint="sdk-ts"),
+                  {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}])
         self.assertEqual(self.command(stdin="yes\n", terminal=True)[0], 0)
         self.assertEqual(self.command("begin", self.notice()[0], agent="claude")[0], 0)
         self.label(20, "BD-")
@@ -458,6 +511,23 @@ class PersonaTest(unittest.TestCase):
         self.assertLess(min(row["end"] for row in selected), NOW - 70 * 86400)
         self.assertGreater(max(row["end"] for row in selected), NOW - 7 * 86400)
 
+    def test_sampling_uses_only_the_lowest_stable_identity_hashes(self):
+        rows = [{"harness": harness, "id": str(index), "end": NOW}
+                for harness in ("codex", "claude_code") for index in range(500)]
+        rows.extend({"harness": "codex", "id": f"sparse-{index}", "end": NOW - index * 7 * 86400}
+                    for index in range(1, 13))
+        selected = sessions.sample(rows)
+        self.assertEqual(len(selected), 150)
+        self.assertEqual(len({(row["harness"], row["id"]) for row in selected}), 150)
+        ranked = sorted(rows, key=lambda row: hashlib.sha256(f'{row["harness"]}\0{row["id"]}'.encode()).digest())
+        self.assertEqual(selected, ranked[:150])
+        self.assertLess(len({row["end"] for row in selected}), len({row["end"] for row in rows}))
+        self.assertEqual(selected, sessions.sample(list(reversed(rows))))
+        retimed = [dict(row, end=row["end"] + index) for index, row in enumerate(rows)]
+        self.assertEqual([(row["harness"], row["id"]) for row in selected],
+                         [(row["harness"], row["id"]) for row in sessions.sample(retimed)])
+        self.assertEqual(sessions.sample([], 0), [])
+
     def test_template_repeat_boundary(self):
         folder = self.home / ".claude/projects/example"
         for index in range(9):
@@ -465,6 +535,366 @@ class PersonaTest(unittest.TestCase):
             write(folder / f"check-{index}.jsonl", [claude_user(first)])
         rows, stats = sessions.collect(self.home, self.env, NOW)
         self.assertEqual((len(rows), stats["repeated_template"]), (4, 5))
+
+    def test_missing_tools_exclude_only_the_builder_axis(self):
+        folder = self.home / ".codex/sessions"
+        for index, word in enumerate("amber birch coral dune ember fjord gray hazel indigo jade khaki lilac mint navy ochre pink quartz red sand teal".split()):
+            write(folder / f"desk-{index}.jsonl", [codex_user(f"Review the {word} palette."),
+                                                   codex_user("Actually, choose a different palette.")])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({sessions.local_label(row) for row in rows}, {"-PCS"})
+        self.assertEqual(card.assess(["-PCS", "BD-S", "EPFS"]), [50, 33, 50, 0])
+        self.assertIn(persona.NO_BUILD_EVIDENCE.strip(), self.command(stdin="yes\n", terminal=True)[2])
+        pending = [sessions.digest(rows[0])]
+        state = {"labels": [], "lengths": ["S"]}
+        with self.assertRaises(ValueError):
+            persona._label(["EPC"], state, pending)
+        persona._label(["-PC"], state, pending)
+        self.assertEqual(state["labels"], ["-PCS"])
+
+    def test_recorded_child_edit_links_do_not_turn_children_into_samples(self):
+        base = self.home / ".claude/projects/example"
+        edit = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"file_path": "palette.py"}}]}}
+        read = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}
+        task = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Task", "id": "tool-1"}]}}
+        result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tool-1"}]},
+                  "toolUseResult": {"agentId": "result-child"}}
+        write(base / "side-parent.jsonl", [claude_user("Use the child directory."), read])
+        write(base / "side-parent/subagents/agent-child.jsonl", [dict(edit, isSidechain=True)])
+        write(base / "task-parent.jsonl", [claude_user("Use the returned reference."), task, result])
+        write(base / "result-child.jsonl", [claude_user("Add the sample implementation."), edit])
+        write(base / "inline-parent.jsonl", [claude_user("Use the in-line sidechain."), dict(edit, isSidechain=True)])
+        write(base / "unlinked.jsonl", [claude_user("Review without editing."), read])
+        write(base / "unknown-child.jsonl", [dict(edit, isNonInteractive=True)])
+        codex_base = self.home / ".codex/sessions"
+        write(codex_base / "parent.jsonl", [codex_user("Launch the synthetic child."),
+              {"type": "session_meta", "payload": {"id": "parent"}}])
+        for child, parent in (("child", "parent"), ("grandchild", "child")):
+            write(codex_base / f"{child}.jsonl", [
+                {"type": "session_meta", "payload": {"id": child, "source": {"subagent": {
+                    "thread_spawn": {"parent_thread_id": parent}}}}},
+                codex_user("Implement the synthetic data change."),
+                *([{"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                                                          "input": "*** Add File: values.csv"}}]
+                  if child == "grandchild" else [])])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: sessions.local_label(row) for row in rows}, {
+            "side-parent": "BD-S", "task-parent": "BD-S", "inline-parent": "BD-S", "unlinked": "ED-S",
+            "parent": "BD-S"})
+
+    def test_structured_and_pasted_output_does_not_count_as_typed_or_redirect(self):
+        for folder, user in ((".claude/projects/example", claude_user), (".codex/sessions", codex_user)):
+            write(self.home / folder / "single.jsonl", [user("Choose a synthetic color."),
+                  user("Stop the previous step.", origin={"kind": "task-notification"}),
+                  user("Stop the previous step.", isMeta=True),
+                  user("Your task ID: test-123\n=== TASK ===\n# My request:\nStop now."),
+                  user('Tool output:\n# My request:\nStop now.'),
+                  user('<task-notification>Report ready.</task-notification>\n# My request:\nStop now.'),
+                  user('[{"kind":"result"}]\n# My request:\nStop now.'),
+                  user("Tool output:\nStop the previous step."), user("From: Example\nNo, that failed."),
+                  user("<tool-result>No, that failed.</tool-result>")])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual([(row["turns"], row["redirected"], row["injected_turns"]) for row in rows], [(1, False, 9)] * 2)
+        self.assertEqual([(row["first"], row["later"]) for row in rows], [("Choose a synthetic color.", [])] * 2)
+
+    def test_spawn_receipts_link_across_harnesses_but_git_locations_do_not(self):
+        base = self.home / ".claude/projects/example"
+        codex_base = self.home / ".codex/sessions"
+        stamp = NOW - 1200
+        work = str(self.home / "synthetic")
+        new_tree = str(self.home / "added-tree")
+
+        def parent(name, command, stdout="", error=False):
+            write(base / f"{name}.jsonl", [claude_user(f"Handle the synthetic {name} task.", cwd=work),
+                  {"type": "assistant", "cwd": work, "message": {"content": [
+                      {"type": "tool_use", "name": "Bash", "id": "call", "input": {"command": command}}]}},
+                  {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "call", "is_error": error}]},
+                   "toolUseResult": {"stdout": stdout}}], stamp)
+
+        def child(name, cwd, branch, when, header=None, commit=False):
+            write(codex_base / f"{name}.jsonl", [
+                {"type": "session_meta", "payload": {"id": name, "cwd": cwd, "git": {"branch": branch}}},
+                codex_user(header or f"Edit the synthetic {name} fixture."),
+                {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                    "arguments": {"cmd": "git commit -m fixture"}}} if commit else
+                {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                    "input": "*** Add File: fixture.py"}}], when)
+
+        parent("launch", "agent launch --json", '{"result":{"taskId":"task-1234"}}')
+        parent("receipt", "agent launch", "Task ID: task-23456789")
+        parent("structured", "orca orchestration worker-start --spec 'Check `sample`; then report' 2>&1",
+               f'dispatchId=ctx_synthetic taskId=task_synthetic state=ready terminal=fixture workspace="repo::{work}"')
+        parent("not-ready", "orca orchestration worker-start --spec fixture",
+               "dispatchId=ctx_not_ready taskId=task_not_ready state=starting terminal=fixture")
+        parent("ordinary", "agent launch", "Could not start; existing task task-98765432 still running.")
+        parent("tree", "git worktree add -b new-tree ../added-tree")
+        parent("branch", "git switch -c named-branch")
+        parent("failed", "git switch -c failed-branch", error=True)
+        parent("late", "git switch -c used-earlier")
+        child("spawn-child", new_tree, "new-tree", stamp + 1,
+              "Your task ID: task-1234\n=== TASK ===\nChange the fixture.", commit=True)
+        child("receipt-child", work, "", stamp + 1,
+              "Your task ID is: task-23456789\n=== TASK ===\nChange the fixture.")
+        child("ordinary-child", work, "", stamp + 1,
+              "Your task ID: task-98765432\n=== TASK ===\nChange the fixture.")
+        child("structured-child", work, "", stamp + 1,
+              "Your task ID: task_synthetic\n=== TASK ===\nChange the fixture.")
+        child("not-ready-child", work, "", stamp + 1,
+              "Your task ID: task_not_ready\n=== TASK ===\nChange the fixture.")
+        child("tree-child", new_tree, "new-tree", stamp + 1)
+        child("branch-child", work, "named-branch", stamp + 1)
+        child("failed-child", work, "failed-branch", stamp + 1)
+        child("early-child", work, "used-earlier", stamp - 1)
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        gains = {row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}
+        self.assertEqual(gains, {"launch": ["spawn result"], "receipt": ["spawn result"], "structured": ["spawn result"]})
+        self.assertTrue({"tree-child", "branch-child"} <= {row["id"] for row in rows})
+
+    def test_indirect_bash_launch_requires_a_complete_success_receipt(self):
+        base = self.home / ".claude/projects/example"
+        codex = self.home / ".codex/sessions"
+        variable = '"${LAUNCHER:-launcher}" orchestration worker-start --spec "Check; then report" 2>&1'
+        for name, command, receipt, error, exit_code in (
+                ("variable", variable, "taskId={task} state=started terminal=term-example", False, None),
+                ("tail", variable + " | tail -n 20",
+                 'Linked to item 12 (fixture)\ndispatchId={task} state=ready workspace="repo::{cwd}"\nNext: fixture', False, None),
+                ("filtered", "agent launch | grep -F 'state=ready' | sed -n '1p' | cat",
+                 "taskId={task} state=ready terminal=term-example", False, None),
+                ("head", "agent launch | head -1", "taskId={task} state=ready terminal=term-example", False, 0),
+                ("partial", variable, "taskId={task} state=ready", False, None),
+                ("split", variable, "taskId={task} state=ready\nterminal=term-example", False, None),
+                ("bare", variable, "Task ID: {task}", False, None),
+                ("failure", variable, "Launch failed for {task}; state=ready terminal=term-example", False, None),
+                ("failed-state", variable, "taskId={task} state=failed terminal=term-example", False, None),
+                ("failure-footer", variable, "taskId={task} state=ready terminal=term-example\nLaunch failed", False, None),
+                ("failure-prelude", variable, "Launch failed\ntaskId={task} state=ready terminal=term-example", False, None),
+                ("error", variable, "taskId={task} state=ready terminal=term-example", True, None),
+                ("exit", variable, "taskId={task} state=ready terminal=term-example", False, 1),
+                ("quoted-argument", 'echo ";" "${LAUNCHER}" orchestration worker-start',
+                 "taskId={task} state=ready terminal=term-example", False, None),
+                ("comment", 'echo fixture # note && "$LAUNCHER" orchestration worker-start',
+                 "taskId={task} state=ready terminal=term-example", False, None),
+                ("ordinary-pipe", "echo orchestration worker-start | tail -n 1",
+                 "taskId={task} state=ready terminal=term-example", False, None)):
+            stamp = NOW - 1200
+            task, cwd = f"task-{name}", str(self.home / name)
+            result = {"stdout": receipt.format(task=task, cwd=cwd)}
+            if exit_code is not None:
+                result["exitCode"] = exit_code
+            write(base / f"{name}.jsonl", [claude_user(f"Review the synthetic {name} fixture."),
+                  {"type": "assistant", "message": {"content": [
+                      {"type": "tool_use", "name": "Bash", "id": "call", "input": {"command": command}}]}},
+                  {"type": "user", "message": {"content": [
+                      {"type": "tool_result", "tool_use_id": "call", "is_error": error}]},
+                   "toolUseResult": result}], stamp)
+            write(codex / f"child-{name}.jsonl", [
+                {"type": "session_meta", "payload": {"id": f"child-{name}", "cwd": cwd}},
+                codex_user(f"Your task ID: {task if name != 'tail' else 'task-unmatched'}\n=== TASK ===\nEdit the fixture."),
+                {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                     "input": "*** Add File: fixture.py"}}], stamp + 1)
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
+                         {"variable": ["spawn result"], "head": ["spawn result"], "tail": ["launch workspace"],
+                          "filtered": ["spawn result"]})
+
+    def test_shell_receipt_provenance_in_both_harnesses(self):
+        claude = self.home / ".claude/projects/example"
+        codex = self.home / ".codex/sessions"
+        stamp = NOW - 1200
+        expected = {}
+        for harness in ("claude_code", "codex"):
+            for name, command, exit_code, allowed in (
+                    ("variable", '"$LAUNCHER" orchestration worker-start', 0, True),
+                    ("filters", "agent launch | head -n 8 | grep -F 'ready' | sed -n '/ready/p' | cat", 0, True),
+                    ("failed", "agent launch | tail -1", 1, False),
+                    ("skipped", "false && agent launch", 0, False),
+                    ("echoed", 'printf "%s\\n" \'{receipt}\'; false && agent launch; true', 0, False),
+                    ("replay", "cat prior.log; agent launch | head -1", 0, False),
+                    ("cat-file", "agent launch | cat prior.log", 0, False),
+                    ("grep-file", "agent launch | grep ready prior.log", 0, False),
+                    ("grep-expanded", "agent launch | grep $PATTERN", 0, False),
+                    ("grep-glob", "agent launch | grep *.log", 0, False),
+                    ("sed-read", "agent launch | sed -n 'r prior.log'", 0, False),
+                    ("subshell", "bash -c 'cat prior.log; agent launch'", 0, False),
+                    ("fallback", "agent launch || echo '{receipt}'", 0, False)):
+                parent = f"{harness}-{name}"
+                task = f"task-{parent}"
+                receipt = f"taskId={task} state=ready terminal=term-fixture"
+                command = command.format(receipt=receipt)
+                if harness == "claude_code":
+                    write(claude / f"{parent}.jsonl", [claude_user(f"Run the synthetic {name} fixture."),
+                          {"type": "assistant", "message": {"content": [
+                              {"type": "tool_use", "name": "Bash", "id": "call", "input": {"command": command}}]}},
+                          {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "call"}]},
+                           "toolUseResult": {"stdout": receipt, "exitCode": exit_code}}], stamp)
+                else:
+                    write(codex / f"{parent}.jsonl", [codex_user(f"Check the synthetic {name} fixture."),
+                          {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                               "call_id": "call", "arguments": {"cmd": command}}},
+                          {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                               "output": f"Process exited with code {exit_code}\nOutput:\n{receipt}"}}], stamp)
+                write(codex / f"child-{parent}.jsonl", [
+                    codex_user(f"Your task ID: {task}\n=== TASK ===\nEdit the fixture."),
+                    {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                         "input": "*** Add File: fixture.py"}}], stamp + 1)
+                if allowed:
+                    expected[parent] = ["spawn result"]
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}, expected)
+
+    def test_shell_receipts_keep_multiple_launches_separate(self):
+        first = ('Linked to item 1 (fixture)\ndispatchId=dispatch-one state=ready workspace="repo::/example/one"'
+                 '\nNext: fixture')
+        second = ('Linked to item 2 (fixture)\ntaskId=task-two state=started workspace="repo::/example/two"'
+                  '\nNext: fixture')
+        self.assertEqual(sessions.links.shell_receipts(first + "\n" + second),
+                         [({"dispatch-one"}, {"/example/one"}), ({"task-two"}, {"/example/two"})])
+        self.assertEqual(sessions.links.shell_receipts(first + "\n" + second.replace("started", "failed")), [])
+
+    def test_ambiguous_spawn_claims_do_not_credit_either_parent(self):
+        base = self.home / ".codex/sessions"
+        for name in ("first-parent", "other-parent"):
+            write(base / f"{name}.jsonl", [codex_user(f"Review synthetic changes for {name}."),
+                  {"type": "response_item", "payload": {"type": "function_call", "name": "spawn_agent", "call_id": "call"}},
+                  {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                                                            "output": '{"agent_id":"child"}'}}])
+        write(base / "child.jsonl", [codex_user("Make a synthetic edit."),
+              {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                                                       "input": "*** Add File: synthetic.py"}}])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: sessions.local_label(row)[0] for row in rows},
+                         {"first-parent": "E", "other-parent": "E", "child": "B"})
+
+    def test_launch_workspace_requires_exact_recorded_cwd_and_unambiguous_child(self):
+        base = self.home / ".claude/projects/example"
+        codex_base = self.home / ".codex/sessions"
+        stamp = NOW - 1200
+        tree = str(self.home / "space in workspace")
+        for name, cwd, error, command in (
+                ("exact", tree, False, "CONTEXT=test agent session-start --name fixture"),
+                ("miss", tree + "/other", False, "agent session-start"),
+                ("ambiguous", tree + "/shared", False, "agent session-start"),
+                ("error", tree + "/failed", True, "agent session-start"),
+                ("echo", tree + "/echo", False, 'echo ";" agent launch')):
+            write(base / f"{name}.jsonl", [claude_user(f"Launch the synthetic {name} example."),
+                  {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "id": "call",
+                       "input": {"command": command}}]}},
+                  {"type": "user", "timestamp": stamp + 10, "message": {"content": [{"type": "tool_result",
+                       "tool_use_id": "call", "is_error": error}]},
+                   "toolUseResult": {"stdout": f"Started workspace=repository::{cwd} status=ready"}}], stamp)
+        write(codex_base / "codex-parent.jsonl", [codex_user("Launch the alternate example."),
+              {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "call",
+                   "arguments": {"cmd": "agent session-start"}}},
+              {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                   "output": f'Process exited with code 0\nOutput:\nStarted workspace="repository::{tree}/alternate"'}}], stamp)
+        for name, cwd, opened in (("exact", tree, stamp + 1), ("older", tree, stamp - 1),
+                                  ("miss", tree + "/other/.", stamp + 1), ("alternate", tree + "/alternate", stamp + 1),
+                                  ("first-shared", tree + "/shared", stamp + 1), ("second-shared", tree + "/shared", stamp + 2),
+                                  ("failed", tree + "/failed", stamp + 1), ("echo", tree + "/echo", stamp + 1)):
+            write(codex_base / f"child-{name}.jsonl", [
+                {"type": "session_meta", "payload": {"id": f"child-{name}", "cwd": cwd}},
+                codex_user(f"Implement example {name}."),
+                {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                      "arguments": {"cmd": "git commit -m fixture"}}}], opened)
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
+                         {"exact": ["launch workspace"], "codex-parent": ["launch workspace"]})
+        self.assertNotIn("child-exact", {row["id"] for row in rows})
+
+    def test_first_injected_prompt_can_record_parent_task_or_dispatch_id(self):
+        base = self.home / ".claude/projects/example"
+        codex_base = self.home / ".codex/sessions"
+        read = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}
+        for name in ("alpha", "beta", "unrelated"):
+            write(base / f"{name}.jsonl", [claude_user(f"Your task ID: task-{name}\n"
+                  f"Your dispatch ID: dispatch-{name}\n=== TASK ===\nReview the fixture."),
+                  claude_user(f"Handle the synthetic {name} example."), read])
+        for name, header in (("alpha", "Parent task ID: task-alpha"), ("beta", "Your parent dispatch ID is: dispatch-beta"),
+                             ("unrelated", "Your task ID: task-child\n=== TASK ===\nParent task ID: task-unrelated"),
+                             ("later", "Parent task ID: task-unrelated")):
+            write(codex_base / f"{name}.jsonl", [
+                *([codex_user("Start a separate synthetic session.")] if name == "beta" else []),
+                *([codex_user("Your task ID: task-separate\n=== TASK ===\nStart a separate task.")] if name == "later" else []),
+                codex_user(header),
+                {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                     "input": "*** Add File: fixture.py"}}])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows if row["builder_gain"]},
+                         {"alpha": ["parent prompt"], "beta": ["parent prompt"]})
+
+    def test_prompt_parent_session_id_is_scoped_to_the_harness(self):
+        claude = self.home / ".claude/projects/example"
+        codex = self.home / ".codex/sessions"
+        write(claude / "shared-id.jsonl", [claude_user("Review the first fixture.")])
+        write(codex / "shared-id.jsonl", [codex_user("Review the second fixture.")])
+        write(claude / "other-id.jsonl", [claude_user("Review the third fixture.")])
+        write(codex / "qualified-id.jsonl", [codex_user("Review a qualified fixture.")])
+        write(codex / "mismatch-id.jsonl", [codex_user("Review a mismatched fixture.")])
+        write(codex / "conflict-id.jsonl", [codex_user("Review a conflicting fixture.")])
+        edit = {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                "input": "*** Add File: fixture.py"}}
+        write(codex / "child-one.jsonl", [codex_user("Parent session ID: shared-id"), edit])
+        write(codex / "child-two.jsonl", [codex_user("Your coordinator's session ID is: other-id"), edit])
+        write(codex / "child-three.jsonl", [
+            codex_user("Your coordinator's Codex session ID is: codex_session_id:qualified-id"), edit])
+        write(codex / "child-four.jsonl", [
+            codex_user("Your coordinator's Claude Code session ID is: mismatch-id"), edit])
+        write(codex / "child-five.jsonl", [
+            codex_user("Your coordinator's Codex session ID is: claude_session_id:conflict-id"), edit])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({(row["harness"], row["id"]): row["linked_build"] for row in rows if row["builder_gain"]},
+                         {("codex", "shared-id"): ["parent session prompt"],
+                          ("codex", "qualified-id"): ["parent session prompt"]})
+
+    def test_failed_shell_launch_cannot_claim_a_session(self):
+        base = self.home / ".codex/sessions"
+        for name, command, prefix in (
+                ("failed", "agent launch", "Process exited with code 1\nOutput:\n"),
+                ("unknown", "agent launch", ""),
+                ("pipeline", "agent launch | head -1", "Process exited with code 0\nOutput:\n"),
+                ("ordinary", "agent launch", "ordinary output\nProcess exited with code 0\nOutput:\n")):
+            write(base / f"{name}.jsonl", [codex_user(f"Review the {name} fixture."),
+                  {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+                        "call_id": "call", "arguments": {"cmd": command}}},
+                  {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "call",
+                        "output": prefix + "Session ID: child"}}])
+        write(base / "child.jsonl", [codex_user("Change the separate fixture."),
+              {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                    "input": "*** Add File: fixture.py"}}])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: sessions.local_label(row)[0] for row in rows},
+                         {"failed": "E", "unknown": "E", "pipeline": "E", "ordinary": "E", "child": "B"})
+
+    def test_skill_hosts_both_disclose_and_sample_both_sources(self):
+        write_sessions(self.home, 20)
+        for agent in ("claude", "codex"):
+            code, notice = self.notice(agent)
+            self.assertIn("Claude Code and Codex", notice)
+            self.assertEqual(self.command("begin", code, "--mode", "agent", agent=agent)[1],
+                             "Ready to label 20 typed sessions.\n")
+
+    def test_common_bilingual_corrections_at_start(self):
+        for text in ("No, that needs a different API.", "Non, ce fichier est en lecture seule.",
+                     "Actually, prefer a full update.", "En fait je voulais un résumé.", "Rather, return a list.",
+                     "Plutôt en bleu.", "Wrong field.", "Faux, le nom a changé.", "Still not fixed.",
+                     "Toujours pas.", "Try again.", "Recommence avec les tests.", "That’s not what I asked.",
+                     "Stop.", "Undo the edit.", "Revert to the earlier layout.", "Annule ces changements."):
+            with self.subTest(text=text):
+                self.assertTrue(sessions._redirected(text, asked=False))
+        for text in ("No problem.", "No, no worries.", "No, thanks.", "Non-blocking checks passed.",
+                     "Non, merci.", "Au final, merci.", "Rather good overall.", "No.",
+                     "Actually, what do you recommend?", "Plutôt bien.", "Non, le bleu.", "No, the blue one."):
+            with self.subTest(text=text):
+                self.assertFalse(sessions._redirected(text, asked=True))
+        self.assertTrue(sessions._redirected("Non, ce n’est pas ce que je voulais.", asked=True))
+        for text in ("Stop.", "Undo that edit.", "Revert the change.", "Annule.", "Arrête maintenant."):
+            with self.subTest(text=text):
+                self.assertTrue(sessions._redirected(text, asked=True))
+        for text in ("Use blue rather than red.", "Rather than JSON, use CSV.", "List YAML instead of JSON.",
+                     "Plutôt que du rouge, je préfère le bleu.", "Mets du bleu au lieu du rouge."):
+            with self.subTest(text=text):
+                self.assertFalse(sessions._redirected(text, asked=False))
 
     def test_context_blocks_around_typed_text_are_not_typed_text(self):
         folder = self.home / ".codex/sessions"
@@ -497,6 +927,18 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual((by_id["reply"]["turns"], by_id["reply"]["later"], by_id["reply"]["interrupts"]),
                          (2, ["Blue, please."], 1))
 
+    def test_answers_to_recorded_questions_do_not_flip_controller(self):
+        base = self.home / ".claude/projects/example"
+        for name, question, answer in (
+                ("english", "Which shade? Both are supported.", "No, the blue one."),
+                ("french", "Comment ça s'est passé ?", "Plutôt bien."),
+                ("correction", "Quelle teinte ?", "Non, ce n’est pas ce que je voulais.")):
+            write(base / f"{name}.jsonl", [claude_user(f"Review sample {name}."),
+                  {"type": "assistant", "message": {"content": question}}, claude_user(answer)])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: sessions.local_label(row)[2] for row in rows},
+                         {"english": "F", "french": "F", "correction": "C"})
+
     def test_tool_written_messages_are_skipped_and_profiles_are_read(self):
         def chat(path, *texts, **kwargs):
             answer = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}
@@ -506,7 +948,7 @@ class PersonaTest(unittest.TestCase):
         projects = ".claude/projects/example"
         chat(f"{projects}/bot.jsonl", "[Helper: your other chats active in the last hour]",
              "[Your NOTES.md was updated; this replaces your earlier notes.]",
-             "Draft the synthetic release note.", "Use the shorter title instead of the long one.")
+             "Draft the synthetic release note.", "Undo the title change and use the shorter one.")
         chat(f"{projects}/link.jsonl", "[The synthetic guide](https://example.invalid) is out of date, fix it.")
         chat(f"{projects}/mention.jsonl", "<tool_context>Example (owner)</tool_context>Summarize the synthetic thread.")
         chat(f"{projects}/bot-only.jsonl", "[Helper: item 3 is waiting]",
@@ -541,7 +983,7 @@ class PersonaTest(unittest.TestCase):
                  "files": {"docs": 2}, "tools": {"edit": 2}, "commands": {}}
         self.assertEqual(sessions.local_label(small), "ED-S")
         self.assertEqual(card.assess(["ED-S", "EPFS", "EPCS"]), [0, 33, 50, 0])
-        pending = [{"turns": 1}]
+        pending = [{"turns": 1, "tools": {"read": 1}}]
         state = {"labels": [], "lengths": ["M"]}
         for invalid in ('["EDFS"]', '["EDF"]', '["ED-M"]'):
             with self.assertRaises(ValueError):
@@ -553,7 +995,7 @@ class PersonaTest(unittest.TestCase):
         state = {"labels": [], "lengths": []}
         pending = []
         for turns, seconds, expected in ((2, 599, "S"), (2, 600, "M"), (8, 1, "M"), (7, 1, "S")):
-            row = {"turns": turns, "active_seconds": seconds, "files": {}, "commands": {},
+            row = {"turns": turns, "active_seconds": seconds, "files": {}, "commands": {}, "tools": {"read": 1},
                    "interrupts": 0, "redirected": False}
             self.assertTrue(sessions.local_label(row).endswith(expected))
             pending.append(row)
