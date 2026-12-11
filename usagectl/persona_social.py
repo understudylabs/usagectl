@@ -37,15 +37,17 @@ def post_text(code):
     return f"I'm a {EMOJI[code]} {card.TYPES[code][0]} in the band. Which instrument are you?"
 
 
-def editor_url(destination, text, link=None):
+def editor_url(destination, text, link=None, *, linkedin_fallback=False):
     if destination == "x":
         fields = {"text": text}
         if link:
             fields["url"] = link
         return "https://x.com/intent/post?" + urlencode(fields)
     if destination == "linkedin":
-        return ("https://www.linkedin.com/sharing/share-offsite/?" + urlencode({"url": link})
-                if link else "https://www.linkedin.com/feed/?shareActive=true")
+        if linkedin_fallback and link:
+            return "https://www.linkedin.com/sharing/share-offsite/?" + urlencode({"url": link})
+        return "https://www.linkedin.com/feed/?" + urlencode({"shareActive": "true",
+                                                              "text": text + (" " + link if link else "")})
     raise ValueError("Choose x or linkedin.")
 
 
@@ -60,18 +62,19 @@ def copy_png(png_path):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def open_editor(code, source, destination, png_path, out, *, scores=None, image_only=False, share_link=None):
+def open_editor(code, source, destination, png_path, out, *, scores=None, image_only=False, share_link=None,
+                linkedin_fallback=False):
     text = post_text(code)
     link = None if image_only else share_link or share_url(code, source, scores)
     attach_image = image_only or destination == "x"
     if attach_image:
         copy_png(png_path)
-    elif destination == "linkedin":
+    elif destination == "linkedin" and linkedin_fallback:
         if sys.platform != "darwin":
             raise ValueError("Copy this post text yourself, then open the saved share link: " + text)
         subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
         out.write("Post text copied to the clipboard; paste it into LinkedIn.\n")
-    url = editor_url(destination, text, link)
+    url = editor_url(destination, text, link, linkedin_fallback=linkedin_fallback)
     opener = "open" if sys.platform == "darwin" else "xdg-open"
     subprocess.run([opener, url], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     out.write(text + "\n")

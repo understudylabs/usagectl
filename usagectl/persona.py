@@ -60,6 +60,7 @@ def add_parser(sub):
     post.add_argument("--to", dest="destination", choices=("x", "linkedin"), required=True)
     post.add_argument("--image-only", action="store_true", help="copy the PNG instead of sharing a link (macOS)")
     post.add_argument("--published", help="use the link of this saved publication instead of the fallback link")
+    post.add_argument("--linkedin-fallback", action="store_true", help="try LinkedIn's share-offsite editor instead")
     clipboard = actions.add_parser("copy-card", help="copy the standard card PNG to the macOS clipboard")
     clipboard.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     publish = actions.add_parser("publish", help="opt in to publishing only the public card fields to the wall")
@@ -328,7 +329,8 @@ def _post(location, args, out):
             raise ValueError("That published link is for a different card. Publish this card or use the fallback link.")
         link = social.SHARE_BASE + "/p/" + args.published
     return social.open_editor(code, args.source, args.destination, location / "card.png", out,
-                              scores=scores, image_only=args.image_only, share_link=link)
+                              scores=scores, image_only=args.image_only, share_link=link,
+                              linkedin_fallback=getattr(args, "linkedin_fallback", False))
 
 
 def _terminal_followup(location, out, err, stdin):

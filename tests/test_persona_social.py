@@ -46,7 +46,10 @@ class LinksTest(unittest.TestCase):
         link = social.share_url("BPCM", "codex", [0, 100, 35, 8])
         query = parse_qs(urlsplit(social.editor_url("x", text, link)).query)
         self.assertEqual(query, {"text": [text], "url": [link]})
-        self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link)).query), {"url": [link]})
+        self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link)).query),
+                         {"shareActive": ["true"], "text": [text + " " + link]})
+        self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link, linkedin_fallback=True)).query),
+                         {"url": [link]})
         self.assertEqual(parse_qs(urlsplit(social.editor_url("x", text)).query), {"text": [text]})
         self.assertNotIn("url=", social.editor_url("linkedin", text))
 
@@ -54,11 +57,22 @@ class LinksTest(unittest.TestCase):
     @patch.object(social.subprocess, "run")
     def test_linkedin_copies_text_and_opens_editor_without_posting(self, run):
         out = io.StringIO()
-        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out)
+        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out, linkedin_fallback=True)
         self.assertEqual(run.call_args_list[0].args[0], ["pbcopy"])
         self.assertEqual(run.call_args_list[0].kwargs["input"].decode(), social.post_text("BPCM"))
         self.assertEqual(run.call_args_list[1].args[0][0], "open")
         self.assertIn("nothing has been posted", out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_linkedin_prefills_the_composer_without_changing_clipboard(self, run):
+        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), io.StringIO())
+        self.assertEqual(run.call_count, 1)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "open")
+        fields = parse_qs(urlsplit(argv[1]).query)
+        self.assertEqual(fields["shareActive"], ["true"])
+        self.assertIn(social.post_text("BPCM"), fields["text"][0])
 
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")

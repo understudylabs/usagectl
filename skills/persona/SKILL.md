@@ -82,10 +82,11 @@ card PNG; never the private SVG, scores file or a screenshot of personal data.
 If no browser tool is available, tell the person to press Cmd+V there and wait
 for confirmation. Do not claim the card is visible without observing it.
 
-LinkedIn cannot prefill text. Its command copies the printed post text to the
-clipboard. If the share URL lands on the feed, open “Start a post”. Paste the
-text and add the exact printed share link if it is missing; wait for a card
-preview. Inspect only this editor. If the preview does not appear, run:
+The LinkedIn command opens its composer with the post text and complete link
+prefilled. Wait for the card preview. If this URL stops opening the composer,
+retry the chosen command with `--linkedin-fallback`; that uses share-offsite
+and copies the post text for pasting. Inspect only this editor. If a card
+preview still does not appear, run:
 
 ```sh
 uvx usagectl@0.3.0 persona copy-card --from AGENT
@@ -98,8 +99,7 @@ click Post, Sign in, Send or any equivalent publishing control.
 
 If offline or the person declines a share link, offer the PNG clipboard option
 and wait for yes. Add `--image-only` to the chosen post command. This copies
-the standard PNG and opens an editor without a link. Repeat the printed text;
-LinkedIn requires entering it manually because the clipboard holds the image.
+the standard PNG and opens an editor with the post text and no link.
 Paste the card as above and verify it is visible. Do not collect anything or
 upload traces. If opening fails, give the saved PNG path.
 
