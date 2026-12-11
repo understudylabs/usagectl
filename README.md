@@ -137,8 +137,8 @@ Share `card.png`: it shows only your instrument type and its four letters.
 The skill displays it in chat when the client supports inline images. You can
 optionally publish the card to the public wall, adding a name and location
 (each optional). Persona shows the exact fields and waits for your confirmation
-before sending them. Only the instrument, type, source, optional name/location
-and the on-device scores shown with every card (20 typed sessions or more) can be published.
+before sending them. Only the instrument, type, source, scoring method, raw scores
+and optional name and location can be published.
 It sends no sessions, excerpts or image. Remove a publication with
 `uvx usagectl persona unpublish`; the private deletion token stays on your device.
 

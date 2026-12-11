@@ -37,7 +37,7 @@ def payload(code, source, scores=None, name="", location=""):
     social.share_url(code, source, scores)
     from . import persona_card as card
     fields = {"instrument": social.slug(card.TYPES[code][0]), "type": code,
-              "from": social.SOURCES[source]}
+              "from": social.SOURCES[source], "method": card.METHOD}
     if scores is not None:
         fields["scores"] = scores
     for key, value in (("name", name), ("location", location)):

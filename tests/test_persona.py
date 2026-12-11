@@ -655,6 +655,11 @@ class PersonaTest(unittest.TestCase):
             ("Mets du bleu au lieu du rouge.", False, False),
             ("stop", True, True),
             ("Cancel it please", False, True),
+            ("Cancel button needs a tooltip", False, False),
+            ("Stop words should be filtered", False, False),
+            ("Abort controller should wrap the fetch", False, False),
+            ("Incorrect password message needs better copy", False, False),
+            ("It should be possible to export CSV", False, False),
             ("Hold on, before that", True, True),
             ("wait, why did you push?", False, True),
             ("Wait, which file?", True, False),
@@ -985,11 +990,12 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                      claude_queued("Stop changing the palette.", mode="task-notification"),
                      claude_queued("Undo the update.", mode="coordinator"),
                      claude_queued("Stop hook feedback: run the tests."),
-                     claude_queued("Revert the changes.", origin={"kind": "automation"})])
+                     claude_queued("Revert the changes.", origin={"kind": "automation"}),
+                     claude_queued("Cancel the palette update.", rowSource="local")])
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        self.assertEqual((row["turns"], row["mid_turns"], row["injected_turns"]), (1, 0, 2))
+        self.assertEqual((row["turns"], row["mid_turns"], row["injected_turns"]), (1, 0, 3))
         self.assertFalse(row["redirected"])
 
     def test_queued_prompt_and_user_row_with_matching_ids_count_once(self):

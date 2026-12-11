@@ -34,7 +34,7 @@ def slug(instrument):
 def share_url(code, source, scores=None):
     if code not in card.TYPES or source not in SOURCES:
         raise ValueError("Unknown Persona instrument or source.")
-    fields = {"i": slug(card.TYPES[code][0]), "t": code, "from": SOURCES[source]}
+    fields = {"i": slug(card.TYPES[code][0]), "t": code, "from": SOURCES[source], "m": card.METHOD}
     if scores is not None:
         card.validate_scores(scores)
         fields["s"] = ",".join("null" if n is None else str(n) for n in scores)

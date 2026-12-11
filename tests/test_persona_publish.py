@@ -38,7 +38,7 @@ class PublishTest(unittest.TestCase):
     def test_payload_is_only_approved_public_fields(self):
         self.assertEqual(publisher.payload("BPCS", "claude", name="  QA\x00 Name  ", location=" Paris "),
                          {"instrument": "violin", "type": "BPCS", "from": "claude-code",
-                          "name": "QA Name", "location": "Paris"})
+                          "method": "instrument-local-v3", "name": "QA Name", "location": "Paris"})
         self.assertEqual(publisher.payload("BPCM", "codex", [0, 100, 35, 8])["scores"], [0, 100, 35, 8])
         for value in ("x" * 41, "https://example.com", "www.example.com", "example.com", "<b>Alice</b>"):
             with self.assertRaises(ValueError):
@@ -51,7 +51,8 @@ class PublishTest(unittest.TestCase):
             status, preview, error = self.command("persona", "publish", "--name", "QA", "--preview")
             self.assertEqual((status, error), (0, ""))
             self.assertEqual(json.loads(preview[preview.index("{"):]),
-                             {"instrument": "violin", "type": "BPCS", "from": "terminal", "scores": [100, 0, 100, 0], "name": "QA"})
+                             {"instrument": "violin", "type": "BPCS", "from": "terminal",
+                              "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "name": "QA"})
             result = self.command("persona", "publish", stdin="yes\n")
             self.assertIn("piped consent is not accepted", result[2])
             self.assertIn("Nothing published", result[1])
@@ -73,7 +74,8 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
-        self.assertEqual(json.loads(request.data), {"instrument": "violin", "type": "BPCS", "from": "terminal", "scores": [100, 0, 100, 0]})
+        self.assertEqual(json.loads(request.data), {"instrument": "violin", "type": "BPCS", "from": "terminal",
+                                                    "method": "instrument-local-v3", "scores": [100, 0, 100, 0]})
         issued = social.SHARE_BASE
         with patch.object(social, "SHARE_BASE", "https://next.example.invalid"):
             with patch.object(social, "open_editor", return_value=0) as editor:

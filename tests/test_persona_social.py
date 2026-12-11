@@ -29,7 +29,7 @@ class LinksTest(unittest.TestCase):
                 url = urlsplit(social.share_url(code, source))
                 self.assertEqual(url.path, "/c")
                 self.assertEqual(parse_qs(url.query), {"i": [social.slug(instrument)],
-                                                      "t": [code], "from": [expected]})
+                                                      "t": [code], "from": [expected], "m": ["instrument-local-v3"]})
                 self.assertEqual(url.fragment, "")
 
     def test_scores_are_optional_and_strict(self):

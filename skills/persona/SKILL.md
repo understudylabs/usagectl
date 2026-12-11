@@ -100,7 +100,7 @@ link. Do not retry an uncertain publish automatically.
 Then ask: **Share your card on X or LinkedIn? [x/l/skip]** Stop and wait.
 On skip, stop the sharing flow. On x or l, explain that this opens an editor;
 they click Post themselves. The link contains only the instrument, type,
-source and the raw shares behind the displayed strengths (Controller is null
+source, scoring method and the raw shares behind the displayed strengths (Controller is null
 when not measurable). A published page also contains the name and location they approved. Ask exactly:
 **This shares only what's on your card. OK?** Stop and wait.
 Only on yes, run the chosen command (`AGENT` is still claude or codex):
