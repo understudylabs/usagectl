@@ -108,8 +108,19 @@ def _save(path, document):
 
 def _load(path):
     if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
-        raise ValueError("Persona does not read progress through a symbolic link.")
+        raise ValueError("Persona does not read saved data through a symbolic link.")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _remove_legacy_runs(root):
+    if root.is_symlink():
+        return
+    for host in ("claude", "codex", "local"):
+        location = root / host
+        if location.is_symlink() or not location.is_dir():
+            continue
+        for filename in ("run.json", "progress.json"):
+            (location / filename).unlink(missing_ok=True)
 
 
 def _path_text(path, home):
@@ -163,9 +174,9 @@ def _show_result(location, code, scores, out):
 def _public_result(location):
     path = location / "card.json"
     if not path.is_file():
-        if any((location / legacy).is_file() for legacy in ("run.json", "progress.json", "scores.json")):
+        if (location / "scores.json").is_file():
             raise ValueError(FRESH_NOTICE)
-        raise ValueError("No saved Persona result. Run Persona first.")
+        raise ValueError("No saved Persona result. Start again with a fresh notice or run Persona in your terminal.")
     result = _load(path)
     if not isinstance(result, dict) or result.get("method") != card.METHOD or result.get("lines") != list(card.LINES):
         raise ValueError(FRESH_NOTICE)
@@ -275,6 +286,10 @@ def _unpublish(home, identifier, out):
                 path = folder.parent / ("recovery-" + identifier + ".json")
         try:
             receipt = _load(path)
+        except FileNotFoundError:
+            if identifier is not None:
+                raise ValueError(f"No saved deletion receipt exists for publication ID {identifier}.") from None
+            raise
         except (OSError, ValueError):
             if path.is_file():
                 raise ValueError("Could not read the deletion receipt." + publisher.RECEIPT_SAVED) from None
@@ -339,7 +354,7 @@ def _share(location, stdin, out, err):
 
 
 def _collect(location, home, env, now, out, err):
-    for filename in ("card.svg", "card.png", "card.json", "scores.json", "progress.json", "run.json", "status.txt"):
+    for filename in ("card.svg", "card.png", "card.json", "scores.json", "status.txt"):
         (location / filename).unlink(missing_ok=True)
     rows, _ = sessions.collect(home, env, now)
     shares = card.shares(sessions.local_label(row) for row in rows)
@@ -376,7 +391,7 @@ def _agent_run(args, home, location, folders, env, now, out, err):
     if not isinstance(consent, dict) or consent.get("method") != card.METHOD:
         raise ValueError(FRESH_NOTICE)
     if (consent["expires"] < now or consent["folders"] != fingerprint
-            or not secrets.compare_digest(consent["code"], args.code)):
+            or not args.code.isascii() or not secrets.compare_digest(consent["code"], args.code)):
         raise ValueError("Consent expired, did not match, or the log folders changed. Start again with a fresh notice.")
     consent_path.unlink()
     return _collect(location, home, env, now, out, err)
@@ -386,8 +401,10 @@ def run(args, now, out, err, env, stdin):
     home = Path(env.get("HOME") or str(Path.home())).absolute()
     agent = args.agent
     action = args.action
-    location = home / ".usagectl-persona" / (args.source if action in ("share", "post", "publish", "copy-card") else agent or "local")
+    root = home / ".usagectl-persona"
+    location = root / (args.source if action in ("share", "post", "publish", "copy-card") else agent or "local")
     try:
+        _remove_legacy_runs(root)
         if action == "share":
             return _share(location, stdin, out, err)
         if action == "post":

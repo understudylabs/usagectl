@@ -10,7 +10,7 @@ Run only on the person's request. Use `AGENT=claude` in Claude Code or
 `AGENT=codex` in Codex (substitute the word in each command). Do not inspect
 transcripts or agent settings yourself. Only the shareable `card.png` may be
 opened to display it in chat, as described below. Never open or read the private
-SVG, JSON, status, or progress files. Use only the scores printed by the CLI; never inspect private score files.
+SVG or JSON files. Use only the scores printed by the CLI.
 
 ## Run Persona
 

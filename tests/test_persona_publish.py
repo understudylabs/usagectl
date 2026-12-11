@@ -113,6 +113,13 @@ class PublishTest(unittest.TestCase):
                 opener.assert_called_with(publisher._NoRedirect)
 
     @patch.object(publisher, "build_opener")
+    def test_unpublish_reports_a_missing_receipt_without_a_request(self, opener):
+        status, out, err = self.command("persona", "unpublish", "--", "test-card")
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("No saved deletion receipt exists for publication ID test-card", err)
+        opener.assert_not_called()
+
+    @patch.object(publisher, "build_opener")
     def test_non_https_receipt_is_retained_without_a_request(self, opener):
         path = self.save_deletion_receipt("http://issued.example.invalid/p/test-card")
         status, out, err = self.command("persona", "unpublish", "test-card")

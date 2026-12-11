@@ -107,6 +107,50 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
         self.assertFalse((self.location / "run.json").exists())
 
+    def test_declining_a_scan_removes_legacy_runs_from_every_host(self):
+        root = self.location.parent
+        legacy = []
+        preserved = {}
+        for host in ("claude", "codex", "local"):
+            location = root / host
+            location.mkdir(parents=True)
+            legacy.extend(location / filename for filename in ("run.json", "progress.json"))
+            for filename in ("card.svg", "card.png", "card.json", "consent.json", "publish-preview.json"):
+                preserved[location / filename] = filename.encode()
+        (root / "published").mkdir()
+        preserved[root / "published/test-card.json"] = b"saved publication"
+        preserved[root / "recovery-test-card.json"] = b"saved recovery receipt"
+        for path, content in preserved.items():
+            path.write_bytes(content)
+        for path in legacy:
+            path.write_text(json.dumps({"summaries": [UNTRUSTED]}))
+
+        with patch.object(sessions, "collect") as collect:
+            status, out, err = self.command(stdin="no\n", terminal=True)
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("No logs read", err)
+            collect.assert_not_called()
+        for path in legacy:
+            self.assertFalse(path.exists())
+        for path, content in preserved.items():
+            self.assertEqual(path.read_bytes(), content)
+
+    @unittest.skipIf(os.name == "nt", "requires symbolic links")
+    def test_legacy_run_cleanup_does_not_follow_directory_links(self):
+        root = self.location.parent
+        outside = self.home / "outside"
+        outside.mkdir()
+        target = outside / "run.json"
+        target.write_text("synthetic data")
+        for linked in (root, self.location):
+            with self.subTest(folder=linked.name):
+                linked.symlink_to(outside, target_is_directory=True)
+                self.assertEqual(self.command(stdin="no\n", terminal=True)[0], 1)
+                self.assertEqual(target.read_text(), "synthetic data")
+                self.assertFalse((root / "local").exists())
+                linked.unlink()
+                root.mkdir(exist_ok=True)
+
     def test_notice_and_declines_do_not_read_sessions(self):
         with patch.object(sessions, "collect") as collect:
             for host in ("claude", "codex"):
@@ -125,7 +169,10 @@ class PersonaTest(unittest.TestCase):
         write_sessions(self.home, 20)
         code, _ = self.notice()
         with patch.object(sessions, "collect") as collect:
-            self.assertEqual(self.command("begin", "wrong", agent="claude")[0], 1)
+            wrong = self.command("begin", "wrong", agent="claude")
+            self.assertEqual(wrong[:2], (1, ""))
+            self.assertIn("Consent expired, did not match", wrong[2])
+            self.assertEqual(self.command("begin", "café", agent="claude"), wrong)
             self.assertEqual(self.command("begin", code, agent="claude", now=NOW + 601)[0], 1)
             with patch.dict(self.env, CODEX_HOME=str(self.home / "another-codex")):
                 self.assertIn("log folders changed", self.command("begin", code, agent="claude")[2])
