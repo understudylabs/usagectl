@@ -585,11 +585,15 @@ class PersonaTest(unittest.TestCase):
         codex_base = self.home / ".codex/sessions"
         stamp = NOW - 1200
         tree = str(self.home / "space in workspace")
-        for name, cwd, error in (("exact", tree, False), ("miss", tree + "/other", False),
-                                 ("ambiguous", tree + "/shared", False), ("error", tree + "/failed", True)):
+        for name, cwd, error, command in (
+                ("exact", tree, False, "set -e\ncd /tmp && CONTEXT=test agent session-start --name fixture"),
+                ("miss", tree + "/other", False, "agent session-start"),
+                ("ambiguous", tree + "/shared", False, "bash -lc 'agent session-start'"),
+                ("error", tree + "/failed", True, "agent session-start"),
+                ("echo", tree + "/echo", False, "echo session-start")):
             write(base / f"{name}.jsonl", [claude_user(f"Launch the synthetic {name} example."),
                   {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "id": "call",
-                       "input": {"command": "agent session-start"}}]}},
+                       "input": {"command": command}}]}},
                   {"type": "user", "timestamp": stamp + 10, "message": {"content": [{"type": "tool_result",
                        "tool_use_id": "call", "is_error": error}]},
                    "toolUseResult": {"stdout": f"Started workspace=repository::{cwd} status=ready"}}], stamp)
@@ -601,7 +605,7 @@ class PersonaTest(unittest.TestCase):
         for name, cwd, opened in (("exact", tree, stamp + 1), ("older", tree, stamp - 1),
                                   ("miss", tree + "/other/.", stamp + 1), ("alternate", tree + "/alternate", stamp + 1),
                                   ("first-shared", tree + "/shared", stamp + 1), ("second-shared", tree + "/shared", stamp + 2),
-                                  ("failed", tree + "/failed", stamp + 1)):
+                                  ("failed", tree + "/failed", stamp + 1), ("echo", tree + "/echo", stamp + 1)):
             write(codex_base / f"child-{name}.jsonl", [
                 {"type": "session_meta", "payload": {"id": f"child-{name}", "cwd": cwd}},
                 codex_user(f"Implement example {name}."),

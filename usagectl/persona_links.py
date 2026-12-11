@@ -78,6 +78,46 @@ def _command_parts(arguments):
     return []
 
 
+def _launch_command(command, unwrap=True):
+    if isinstance(command, str):
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
+        lexer.whitespace = " \t\r"
+        lexer.whitespace_split = True
+    elif isinstance(command, list) and all(isinstance(part, str) for part in command):
+        lexer = iter(command)
+    else:
+        return False
+
+    def is_launch(parts):
+        index = 0
+        while index < len(parts) and (parts[index] in {"env", "command", "exec", "then", "do"}
+                                      or re.match(r"^[A-Za-z_]\w*=", parts[index])):
+            index += 1
+        parts = parts[index:]
+        if not parts:
+            return False
+        executable = os.path.basename(parts[0])
+        if unwrap and executable in {"sh", "bash", "zsh"} and len(parts) == 3 and parts[1] in {"-c", "-lc"}:
+            return _launch_command(parts[2], False)
+        return executable not in {"cat", "echo", "git", "grep", "printf", "rg", "sed"} and any(
+            LAUNCH.search(part) for part in parts[:3] if not re.search(r"\s", part))
+
+    parts = []
+    try:
+        for token in lexer:
+            if not token.strip(";&|\n"):
+                if is_launch(parts):
+                    return True
+                if any(part.startswith("<<") for part in parts):
+                    return False
+                parts = []
+            else:
+                parts.append(token)
+    except ValueError:
+        return False
+    return is_launch(parts)
+
+
 def watched_call(name, arguments, cwd):
     if not isinstance(name, str):
         return None
@@ -88,11 +128,12 @@ def watched_call(name, arguments, cwd):
     args = _arguments(arguments)
     if isinstance(args, dict) and isinstance(args.get("workdir"), str):
         cwd = args["workdir"]
+    command = (args.get("command") or args.get("cmd")) if isinstance(args, dict) else None
+    if _launch_command(command):
+        return "launch", None
     parts = _command_parts(args)
     if not parts:
         return None
-    if any(LAUNCH.search(part) for part in parts[:3]):
-        return "launch", None
     if os.path.basename(parts[0]) != "git" or not isinstance(cwd, str) or not os.path.isabs(cwd):
         return None
     if any(re.search(r"[;&|<>$`\n]", part) for part in parts):
