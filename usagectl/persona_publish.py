@@ -9,6 +9,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from . import persona_social as social
 
 
+class RateLimited(ValueError):
+    """The server rejected the request before publishing; its preview may be reused."""
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         # Never forward a deletion token or a POST body to another destination.
@@ -42,21 +46,44 @@ def payload(code, source, scores=None, name="", location=""):
 def publish(fields):
     request = Request(social.SHARE_BASE + "/api/publish", data=json.dumps(fields).encode("utf-8"),
                       headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    status = "unknown"
     try:
         with build_opener(_NoRedirect).open(request, timeout=20) as response:
+            status = response.status if isinstance(response.status, int) else "unknown"
             result = json.loads(response.read(8192))
     except HTTPError as error:
-        raise ValueError(f"The publish service rejected this card (HTTP {error.code}). Nothing was posted to social media.") from None
+        if error.code == 429:
+            retry = (error.headers.get("Retry-After", "") if error.headers else "").strip()
+            wait = "later"
+            if re.fullmatch(r"[0-9]{1,8}", retry):
+                minutes = max(1, (int(retry) + 59) // 60)
+                wait = f"in {minutes} minute" + ("s" if minutes != 1 else "")
+            raise RateLimited("Too many cards were published from this network in the last hour. "
+                              f"Try again {wait}. (HTTP 429)") from None
+        if error.code in (400, 422):
+            action = "Check the previewed fields, then preview and approve again."
+        elif error.code >= 500:
+            action = "Keep your saved PNG and check the wall before trying again; do not retry automatically."
+        else:
+            action = "Keep your saved PNG and try again later with a new preview."
+        raise ValueError(f"Could not publish this card (HTTP {error.code}). {action}") from None
     except (URLError, OSError, ValueError):
-        raise ValueError("Could not confirm publication. Keep the saved PNG or use its fallback share link; do not retry automatically.") from None
+        detail = f"HTTP {status}" if status != "unknown" else "no HTTP response"
+        raise ValueError(f"Could not confirm publication ({detail}). Keep your saved PNG and check the wall "
+                         "before trying again; do not retry automatically.") from None
+    invalid = (f"The publishing service returned an incomplete result (HTTP {status}). "
+               "Keep your saved PNG and contact the share-site operator; do not retry automatically.")
     if not isinstance(result, dict):
-        raise ValueError("The publish service returned an invalid receipt. Do not retry automatically.")
+        raise ValueError(invalid)
     identifier = result.get("id")
     token = result.get("delete_token")
-    social.publication_id(identifier)
+    try:
+        social.publication_id(identifier)
+    except ValueError:
+        raise ValueError(invalid) from None
     if (not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{16,512}", token)
             or result.get("url") != social.SHARE_BASE + "/p/" + identifier):
-        raise ValueError("The publish service returned an invalid receipt. Do not retry automatically.")
+        raise ValueError(invalid)
     return {"id": identifier, "url": result["url"], "delete_token": token, "card": fields}
 
 

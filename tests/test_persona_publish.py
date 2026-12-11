@@ -204,6 +204,61 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(json.loads(preview[preview.index("{"):])["scores"], [100, 0, 100, 0])
         self.assertEqual(publisher.payload("BPCM", "local", [70, 20, None, 80])["scores"], [70, 20, None, 80])
 
+    @patch.object(publisher, "build_opener")
+    def test_rate_limit_explains_retry_after_without_echoing_server_text(self, opener):
+        for retry, expected in (("61", "in 2 minutes"), ("3600", "in 60 minutes"),
+                                ("0", "in 1 minute"), (None, "later"),
+                                ("private server content", "later")):
+            with self.subTest(retry=retry):
+                headers = {} if retry is None else {"Retry-After": retry}
+                opener.return_value.open.side_effect = HTTPError("https://example.invalid", 429, "private server content", headers, None)
+                with self.assertRaises(publisher.RateLimited) as raised:
+                    publisher.publish(publisher.payload("BPCM", "codex"))
+                self.assertEqual(str(raised.exception), "Too many cards were published from this network in the last hour. "
+                                 f"Try again {expected}. (HTTP 429)")
+
+    @patch.object(publisher, "build_opener")
+    def test_rate_limit_keeps_only_the_same_unexpired_preview_for_retry(self, opener):
+        _, preview, _ = self.command("persona", "publish", "--preview")
+        code = re.search(r"Preview receipt: (\w+)", preview)[1]
+        path = self.home / ".usagectl-persona/local/publish-preview.json"
+        saved = path.read_bytes()
+        opener.return_value.open.side_effect = HTTPError("https://example.invalid", 429, "", {"Retry-After": "61"}, None)
+        result = self.command("persona", "publish", "--confirm", code)
+        self.assertEqual(result[0], 1)
+        self.assertIn("Try again in 2 minutes", result[2])
+        self.assertEqual(path.read_bytes(), saved)
+        self.assertEqual(self.command("persona", "publish", "--name", "Changed", "--confirm", code)[0], 1)
+        self.assertEqual(opener.return_value.open.call_count, 1)
+        with patch.object(persona.time, "time", return_value=persona.time.time() + 601):
+            self.assertEqual(self.command("persona", "publish", "--confirm", code)[0], 1)
+        self.assertEqual(opener.return_value.open.call_count, 1)
+        opener.return_value.open.side_effect = None
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({"id": "retry-card", "url": social.SHARE_BASE + "/p/retry-card",
+                                               "delete_token": "made-up-delete-token-for-tests"}).encode()
+        self.assertEqual(self.command("persona", "publish", "--confirm", code)[0], 0)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.command("persona", "publish", "--confirm", code)[0], 1)
+
+    @patch.object(publisher, "build_opener")
+    def test_other_publish_errors_give_status_and_a_plain_next_step(self, opener):
+        for status, action in ((400, "Check the previewed fields"), (422, "Check the previewed fields"),
+                               (403, "try again later"), (503, "check the wall")):
+            with self.subTest(status=status):
+                opener.return_value.open.side_effect = HTTPError("https://example.invalid", status, "private response", {}, None)
+                with self.assertRaises(ValueError) as raised:
+                    publisher.publish(publisher.payload("BPCM", "codex"))
+                self.assertIn(f"HTTP {status}", str(raised.exception))
+                self.assertIn(action, str(raised.exception))
+                self.assertNotIn("private response", str(raised.exception))
+        opener.return_value.open.side_effect = URLError("private connection detail")
+        with self.assertRaises(ValueError) as raised:
+            publisher.publish(publisher.payload("BPCM", "codex"))
+        self.assertIn("no HTTP response", str(raised.exception))
+        self.assertIn("check the wall", str(raised.exception))
+        self.assertNotIn("private connection detail", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

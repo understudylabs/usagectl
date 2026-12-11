@@ -44,7 +44,7 @@ class LinksTest(unittest.TestCase):
 
     def test_post_editor_encodes_text_and_nested_url(self):
         text = social.post_text("BPCM")
-        self.assertEqual(text, "I'm a 🎻 Cello in the band. Which instrument are you?")
+        self.assertEqual(text, "I'm the 🎻 Cello: long, patient bows with the agent until the tone is exactly right. Which instrument are you?")
         link = social.share_url("BPCM", "codex", [0, 100, 35, 8])
         query = parse_qs(urlsplit(social.editor_url("x", text, link)).query)
         self.assertEqual(query, {"text": [text], "url": [link]})
@@ -55,6 +55,13 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(parse_qs(urlsplit(social.editor_url("x", text)).query), {"text": [text]})
         self.assertNotIn("url=", social.editor_url("linkedin", text))
 
+    def test_each_post_uses_its_card_punchline_and_fits_x_with_a_link(self):
+        for code, (instrument, punchline) in card.TYPES.items():
+            text = social.post_text(code)
+            self.assertEqual(text, f"I'm the {social.EMOJI[code]} {instrument}: {punchline.lower()} Which instrument are you?")
+            # UTF-16 units conservatively count our emoji as two; X counts URLs as 23.
+            self.assertLessEqual(len(text.encode("utf-16-le")) // 2 + 1 + 23, 280)
+
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
     def test_linkedin_copies_text_and_opens_editor_without_posting(self, run):
@@ -63,6 +70,7 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(run.call_args_list[0].args[0], ["pbcopy"])
         self.assertEqual(run.call_args_list[0].kwargs["input"].decode(), social.post_text("BPCM"))
         self.assertEqual(run.call_args_list[1].args[0][0], "open")
+        self.assertIn("Post editor URL: " + run.call_args_list[1].args[0][1], out.getvalue())
         self.assertIn("nothing has been posted", out.getvalue())
 
     @patch.object(social.sys, "platform", "darwin")

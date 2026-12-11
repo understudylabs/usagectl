@@ -51,6 +51,9 @@ changes. Ask **OK to publish exactly these fields?** Stop and wait for a new
 message. Keep the `Preview receipt:` printed by the CLI. Only on yes, repeat
 that exact command with `--confirm RECEIPT` instead of `--preview`, using that
 actual receipt. If the preview changed or expired, preview again and ask again. The CLI prints the public link and the removal command. Show both.
+On HTTP 429, the CLI keeps that receipt and explains when to try again. Retry
+only when the person asks, with the same fields and receipt while unexpired;
+otherwise preview again and ask again. Never retry an uncertain publication.
 Keep the publication ID for sharing; never open its private deletion receipt,
 print its delete token, or send that token anywhere except through unpublish.
 The person can remove their most recent publication with
@@ -77,7 +80,10 @@ printed by the CLI; never guess its source or query fields. The CLI opens the
 default browser through the OS and never clicks Post.
 
 **Make the card visible in the editor before saying it is ready.** An X intent
-can contain the correct URL without showing its image. On macOS the X command
+can contain the correct URL without showing its image. First verify the editor
+opened with the printed text and link. If X leaves the new tab on Home, navigate
+that same tab once to the exact `Post editor URL:` printed by the CLI, then
+verify the composer. On macOS the X command
 therefore copies the standard instrument PNG to the clipboard too. With an
 available browser tool, focus the chosen editor's post-text field and press
 Cmd+V only if the CLI reported a successful PNG copy and the browser shares
@@ -91,7 +97,7 @@ asset path for manual attachment instead. Do not claim the card is visible witho
 The LinkedIn command opens its composer with the post text and complete link
 prefilled. Verify that the composer actually opened: LinkedIn can leave a new
 tab on the feed on its first load. With a browser tool, navigate that same tab
-to its complete prefilled URL once more after the page loads; this opens the
+to the exact `Post editor URL:` printed by the CLI once more after the page loads; this opens the
 composer without asking the person to click “Start a post” or paste a link.
 Wait for the card preview. If the composer still does not open, retry the
 chosen command with `--linkedin-fallback`; that uses share-offsite and copies

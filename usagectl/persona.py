@@ -301,7 +301,15 @@ def _publish_card(location, args, out, err, stdin):
                     or preview["expires"] < time.time()):
                 raise ValueError("Publication preview expired or changed. Preview the new fields and ask for confirmation again.")
             preview_path.unlink()
-        receipt = publisher.publish(fields)
+        try:
+            receipt = publisher.publish(fields)
+        except publisher.RateLimited as error:
+            if args.confirm:
+                try:
+                    _save(preview_path, preview)
+                except OSError:
+                    raise ValueError(str(error) + " Preview and approve again before retrying; the approval could not be saved.") from None
+            raise
         try:
             _save(_publication_path(home, receipt["id"]), receipt)
         except OSError:

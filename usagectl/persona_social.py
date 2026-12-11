@@ -42,7 +42,8 @@ def share_url(code, source, scores=None):
 
 
 def post_text(code):
-    return f"I'm a {EMOJI[code]} {card.TYPES[code][0]} in the band. Which instrument are you?"
+    instrument, punchline = card.TYPES[code]
+    return f"I'm the {EMOJI[code]} {instrument}: {punchline.lower()} Which instrument are you?"
 
 
 def editor_url(destination, text, link=None, *, linkedin_fallback=False):
@@ -106,6 +107,7 @@ def open_editor(code, source, destination, png_path, out, *, scores=None, image_
     out.write(text + "\n")
     if link:
         out.write("Share link: " + link + "\n")
+    out.write("Post editor URL: " + url + "\n")
     if attach_image:
         out.write("Card PNG copied to the clipboard. Press Cmd+V in the post editor to attach it.\n")
     elif destination == "x":
