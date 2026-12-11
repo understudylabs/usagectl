@@ -35,6 +35,11 @@ def claude_user(text, **kwargs):
     return {"type": "user", "message": {"content": text}, **kwargs}
 
 
+def claude_queued(prompt, mode="prompt", **attachment):
+    return {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": mode,
+                                                 "prompt": prompt, **attachment}}
+
+
 def codex_user(text, **kwargs):
     return {"type": "response_item", "payload": {"type": "message", "role": "user",
             "content": [{"type": "input_text", "text": text}]}, **kwargs}
@@ -960,6 +965,53 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
             self.assertEqual(row["turns"], 1)
             self.assertEqual(row["injected_turns"], 1)
             self.assertFalse(row["redirected"])
+
+    def test_queued_prompt_counts_for_steering_and_activity_at_its_timestamp(self):
+        stamp = NOW - 1800
+        path = self.home / ".claude/projects/example/palette.jsonl"
+        reply = {"type": "assistant", "message": {"content": "Would you like switches?"}, "timestamp": stamp + 600}
+        write(path, [claude_user("Show a synthetic palette."), reply,
+                     {**claude_queued([{"type": "text", "text": "Undo that change."}], timestamp=stamp + 300),
+                      "timestamp": stamp + 600}], stamp)
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["turns"], row["mid_turns"], row["active_seconds"]), (2, 1, 600))
+        self.assertEqual(sessions.local_label(row)[2], "C")
+
+    def test_queued_notifications_and_injected_text_do_not_count_as_typed(self):
+        path = self.home / ".claude/projects/example/palette.jsonl"
+        write(path, [claude_user("Show a synthetic palette."),
+                     claude_queued("Stop changing the palette.", mode="task-notification"),
+                     claude_queued("Undo the update.", mode="coordinator"),
+                     claude_queued("Stop hook feedback: run the tests."),
+                     claude_queued("Revert the changes.", origin={"kind": "automation"})])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["turns"], row["mid_turns"], row["injected_turns"]), (1, 0, 2))
+        self.assertFalse(row["redirected"])
+
+    def test_queued_prompt_and_user_row_with_matching_ids_count_once(self):
+        stamp = NOW - 1800
+        for field, same_id in (("source_uuid", {"uuid": "example-source"}),
+                               ("delivery_id", {"deliveryId": "example-delivery"})):
+            for order in ("queued-first", "user-first"):
+                with self.subTest(field=field, order=order):
+                    identifier = f"{field}-{order}"
+                    text = "Undo that change."
+                    queued = {**claude_queued(text, source_uuid="example-source", delivery_id="example-delivery"),
+                              "timestamp": stamp + 60}
+                    user = claude_user(text, timestamp=stamp + 120, **same_id)
+                    delivery = {"type": "queue-operation", "operation": "remove", "content": text,
+                                "deliveryId": "example-delivery", "timestamp": stamp + 90}
+                    ordered = [queued, user] if order == "queued-first" else [user, queued]
+                    path = self.home / f".claude/projects/example/{identifier}.jsonl"
+                    write(path, [claude_user(f"Show a fixture for {identifier}."), *ordered, delivery, queued], stamp)
+                    rows, _ = sessions.collect(self.home, self.env, NOW)
+                    row = next(row for row in rows if row["id"] == identifier)
+                    self.assertEqual((row["turns"], row["mid_turns"], row["active_seconds"]), (2, 1, 60))
+                    self.assertTrue(row["redirected"])
 
     def test_structured_question_and_tool_refusal(self):
         question = {"type": "assistant", "message": {"content": [

@@ -15,6 +15,7 @@ from .traces import Call, parse_ts
 HISTORY_DAYS = 90
 TEMPLATE_REPEATS = 5
 MAX_ROW = 1024 * 1024
+QUEUED_IDS = ("source_uuid", "delivery_id")
 TOOLS = {
     "edit": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit_file", "create_file"},
     "read": {"Read", "Grep", "Glob", "LS", "read_file", "list_dir", "grep_files", "view_image"},
@@ -146,6 +147,36 @@ def _text(content):
         return content
     return "\n".join(block["text"] for block in _objects(content)
                      if block.get("type") in ("text", "input_text", "output_text") and isinstance(block.get("text"), str))
+
+
+def _session_rows(path, reader):
+    for line in _rows(path, reader):
+        if len(line) > MAX_ROW:
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            yield row
+
+
+def _queued_prompt(row):
+    if row.get("type") == "attachment" and not row.get("isSidechain"):
+        attachment = row.get("attachment")
+        if (isinstance(attachment, dict) and attachment.get("type") == "queued_command"
+                and attachment.get("commandMode") == "prompt" and _text(attachment.get("prompt")).strip()):
+            return attachment
+    return None
+
+
+def _message_ids(record, keys):
+    return {value for key in keys if isinstance(value := record.get(key), str) and value}
+
+
+def _queued_prompt_ids(path, reader):
+    return {identifier for row in _session_rows(path, reader) if (attachment := _queued_prompt(row))
+            for identifier in _message_ids(attachment, QUEUED_IDS)}
 
 
 def _file_type(path):
@@ -384,7 +415,7 @@ def _parent_id(meta):
                  if isinstance(meta.get(key), str) and meta[key]), None)
 
 
-def _session(path, harness, origins, cutoff, now, reader, directory_parent=None):
+def _session(path, harness, origins, cutoff, now, reader, directory_parent=None, queued_user_ids=None):
     is_claude = harness == claude_code.NAME
     session_id = os.path.basename(path).removesuffix(".zst").removesuffix(".jsonl")
     if directory_parent:
@@ -397,31 +428,26 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
     timestamps = []
     template = ""
     turns = 0
+    mid_turns = 0
     redirected = False
     asked = False
     after_interrupt = False
     tools, files, commands = Counter(), Counter(), Counter()
     codex_calls, codex_outcomes, codex_events = [], {}, []
     completed_items, scored_calls = set(), set()
+    seen_users, seen_queued = set(), set()
     inline = {"tools": Counter(), "files": Counter(), "commands": Counter()}
     interrupts = 0
     machine_opened = False
     machine_session = bool(directory_parent)
     injected_turns = 0
-    for line in _rows(path, reader):
-        if len(line) > MAX_ROW:
-            continue
-        try:
-            row = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(row, dict):
-            continue
+    for row in _session_rows(path, reader):
         kind = row.get("type")
         stamp = parse_ts(row.get("timestamp"))
         payload = row.get("message" if is_claude else "payload")
         payload = payload if isinstance(payload, dict) else {}
         content = payload.get("content")
+        mid_turn = None
         if is_claude:
             sidechain = row.get("isSidechain")
             machine_session |= bool(row.get("isNonInteractive"))
@@ -432,6 +458,22 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
             if parent := _parent_id(row):
                 parents.add(parent)
             user = kind == "user" and not sidechain and not directory_parent
+            if not directory_parent and (mid_turn := _queued_prompt(row)):
+                identifiers = _message_ids(mid_turn, QUEUED_IDS)
+                if queued_user_ids is None and not identifiers.isdisjoint(seen_users):
+                    return _session(path, harness, origins, cutoff, now, reader, directory_parent,
+                                    queued_user_ids=_queued_prompt_ids(path, reader))
+                user = identifiers.isdisjoint(seen_queued)
+                seen_queued.update(identifiers)
+                payload, content = mid_turn, mid_turn["prompt"]
+                if (queued_stamp := parse_ts(mid_turn.get("timestamp"))) is not None:
+                    stamp = queued_stamp
+            elif user:
+                identifiers = _message_ids(row, ("uuid", "source_uuid", "delivery_id", "deliveryId"))
+                user = identifiers.isdisjoint(seen_queued) and (queued_user_ids is None
+                                                                or identifiers.isdisjoint(queued_user_ids))
+                if user and queued_user_ids is None:
+                    seen_users.update(identifiers)
             if kind == "assistant" and payload.get("model") != "<synthetic>":
                 reply = _text(content).strip()
                 if reply and not sidechain:
@@ -552,6 +594,8 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
         if user:
             raw = _text(content)
             origin = row.get("origin")
+            if mid_turn:
+                origin = mid_turn.get("origin", origin)
             origin_kind = origin.get("kind") if isinstance(origin, dict) else origin
             synthetic = (row.get("isMeta") or row.get("isInjected") or payload.get("isInjected")
                          or isinstance(origin_kind, str) and origin_kind in INJECTED_ORIGINS)
@@ -577,6 +621,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
                 else:
                     redirected |= after_interrupt or _redirected(text, asked)
                 turns += 1
+                mid_turns += mid_turn is not None
                 asked = after_interrupt = False
         if (not is_claude or not sidechain or directory_parent) and (user or kind in ("assistant", "response_item", "event_msg")):
             if stamp is not None and stamp <= now:
@@ -596,6 +641,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None)
     if directory_parent:
         parents.add(directory_parent)
     return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
+                  "mid_turns": mid_turns,
                   "origin": origin, "injected_turns": injected_turns, "parents": parents, "children": children,
                   "aliases": aliases, "launches": launches,
                   "raw_cwd": metadata.get("cwd"),
