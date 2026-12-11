@@ -5,7 +5,7 @@ import json
 import os
 import re
 import shlex
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,17 +22,28 @@ MAX_ROW = 1024 * 1024
 TOOLS = {
     "edit": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit_file", "create_file"},
     "read": {"Read", "Grep", "Glob", "LS", "read_file", "list_dir", "grep_files", "view_image"},
-    "shell": {"Bash", "exec_command", "shell", "local_shell_call", "terminal"},
+    "shell": {"Bash", "exec", "exec_command", "shell", "local_shell_call", "terminal"},
     "search": {"WebSearch", "WebFetch", "web_search", "web_fetch"},
     "plan": {"TodoWrite", "update_plan", "EnterPlanMode", "ExitPlanMode"},
 }
 FILE_TYPES = {
     "docs": {".md", ".mdx", ".txt", ".rst", ".adoc"},
-    "code": {".py", ".js", ".ts", ".rb", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".cpp", ".h", ".sh"},
-    "ui": {".tsx", ".jsx", ".html", ".css", ".scss", ".vue", ".svelte", ".svg"},
-    "infra": {".tf", ".yaml", ".yml", ".toml", ".nix", ".hcl"},
-    "data": {".sql", ".csv", ".json", ".jsonl", ".ipynb", ".parquet"},
+    "code": {".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".rb", ".go", ".rs", ".java", ".kt",
+             ".swift", ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".m", ".mm", ".cs", ".php",
+             ".dart", ".scala", ".ex", ".exs", ".erl", ".hs", ".clj", ".lua", ".r", ".jl", ".zig",
+             ".pl", ".sh", ".ps1", ".bash", ".zsh", ".gradle"},
+    "ui": {".tsx", ".jsx", ".html", ".css", ".scss", ".sass", ".less", ".vue", ".svelte", ".astro", ".svg"},
+    "infra": {".tf", ".yaml", ".yml", ".toml", ".nix", ".hcl", ".ini", ".cfg", ".conf"},
+    "data": {".sql", ".csv", ".json", ".jsonl", ".ipynb", ".parquet", ".proto", ".graphql", ".gql", ".xml"},
 }
+PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete|Move to)(?: File)?: (.+)$", re.MULTILINE)
+JS_STRING = r'''(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)'''
+EXEC_ARGUMENT = re.compile(
+    r'''\btools\.(?:(apply_patch)\s*\(\s*|(exec_command)\s*\(\s*\{\s*["']?(?:cmd|command)["']?\s*:\s*)'''
+    rf"({JS_STRING})(?=\s*[,\)}}])|{JS_STRING}|//[^\n]*|/\*[\s\S]*?\*/"
+)
+CODEX_TOOL_EVENTS = {"McpToolCall": "other", "DynamicToolCall": "other", "CollabToolCall": "other",
+                     "ImageView": "read", "WebSearch": "search", "ImageGeneration": "other"}
 COMMANDS = {
     "test": r"\b(?:pytest|vitest|jest|unittest|(?:npm|pnpm|yarn|go|cargo) (?:run )?test)\b",
     "infra": r"\b(?:docker|terraform|kubectl|helm|pulumi)\b",
@@ -134,12 +145,13 @@ def _text(content):
 
 
 def _file_type(path):
-    filename = os.path.basename(path).lower()
-    if filename in ("readme", "license", "changelog") or "docs" in path.lower().replace("\\", "/").split("/")[:-1]:
+    folders = path.lower().replace("\\", "/").split("/")
+    filename = folders[-1]
+    if filename in ("readme", "license", "changelog") or "docs" in folders[:-1]:
         return "docs"
-    if filename in ("dockerfile", "makefile"):
+    if filename in ("dockerfile", "makefile", ".env") or filename.startswith(".env."):
         return "infra"
-    suffix = os.path.splitext(filename)[1]
+    suffix = filename if filename in (".bash", ".zsh") else os.path.splitext(filename)[1]
     return next((kind for kind, suffixes in FILE_TYPES.items() if suffix in suffixes), "other")
 
 
@@ -187,7 +199,7 @@ def _tool(counts, files, commands, name, arguments):
     kind = next((kind for kind, names in TOOLS.items() if name in names), "other")
     counts[kind] += 1
     if name == "apply_patch" and isinstance(arguments, str):
-        for path in re.findall(r"^\*\*\* (?:Add|Update|Delete|Move to)(?: File)?: (.+)$", arguments, re.MULTILINE):
+        for path in PATCH_PATH.findall(arguments):
             files[_file_type(path)] += 1
     if isinstance(arguments, str):
         try:
@@ -211,6 +223,141 @@ def _tool(counts, files, commands, name, arguments):
         category = "commit" if commit else next((category for category, pattern in COMMANDS.items()
                                                  if isinstance(command, str) and re.search(pattern, command)), "other")
         commands[category] += 1
+
+
+def _codex_actions(name, arguments):
+    if name == "exec" and isinstance(arguments, str):
+        for match in EXEC_ARGUMENT.finditer(arguments):
+            patch, shell, literal = match.groups()
+            if literal is None:
+                continue
+            if literal.startswith('"'):
+                try:
+                    value = json.loads(literal)
+                except ValueError:
+                    continue
+            else:
+                if literal.startswith("`") and re.search(r"(?<!\\)\$\{", literal):
+                    continue
+                value = re.sub(r"\\([\s\S])", lambda escape: {"n": "\n", "r": "\r", "t": "\t",
+                               "\n": ""}.get(escape[1], escape[1]), literal[1:-1])
+            if patch:
+                yield "edit", PATCH_PATH.findall(value)
+            elif shell:
+                yield "shell", value
+        if arguments.lstrip().startswith("*** Begin Patch"):
+            yield "edit", PATCH_PATH.findall(arguments)
+        elif "tools." not in arguments and _has_commit(arguments):
+            yield "shell", arguments
+    elif name == "apply_patch" and isinstance(arguments, str) and (paths := PATCH_PATH.findall(arguments)):
+        yield "edit", paths
+    elif isinstance(name, str) and name in TOOLS["shell"]:
+        try:
+            parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
+        except (ValueError, RecursionError):
+            return
+        if isinstance(parsed, dict) and isinstance(command := parsed.get("command") or parsed.get("cmd"), (str, list)):
+            yield "shell", command
+
+
+def _codex_event(item):
+    kind = item.get("type")
+    if kind in ("FileChange", "file_change"):
+        changes = item.get("changes")
+        if isinstance(changes, dict):
+            paths = [path for path in changes if isinstance(path, str)]
+            paths.extend(change["move_path"] for change in changes.values()
+                         if isinstance(change, dict) and isinstance(change.get("move_path"), str) and change["move_path"])
+        else:
+            paths = [change["path"] for change in _objects(changes) if isinstance(change.get("path"), str)]
+        return "edit", paths
+    if kind in ("CommandExecution", "command_execution"):
+        return "shell", item.get("command")
+    if isinstance(kind, str) and kind in CODEX_TOOL_EVENTS:
+        return CODEX_TOOL_EVENTS[kind], None
+    return None
+
+
+def _codex_failed(result):
+    return (not links.successful(result) or isinstance(result, dict) and (
+        result.get("isError") or str(result.get("status", "")).lower() in
+        {"rejected", "denied", "aborted", "declined", "incomplete"}))
+
+
+def _codex_output_status(payload):
+    output = payload.get("output")
+    if _codex_failed(payload) or _codex_failed(output):
+        return True, []
+    text = _text(output)
+    header = re.split(r"(?m)^(?:Final output|Output):", text, maxsplit=1)[0]
+    body = text.removeprefix("Output:\n").strip()
+    if any(code != "0" for code in links.EXIT.findall(header)) or re.match(
+            r"(?i)^(?:error:|failed to |patch (?:failed|rejected)\b|rejected\b|denied\b)", body):
+        return True, []
+    try:
+        result = json.loads(body)
+    except (ValueError, RecursionError):
+        results = []
+        for line in body.splitlines():
+            if line.startswith("{"):
+                try:
+                    results.append(json.loads(line))
+                except (ValueError, RecursionError):
+                    pass
+        return False, [_codex_failed(result) for result in results]
+    return False, [_codex_failed(value) for value in (result if isinstance(result, list) else [result])]
+
+
+def _action_key(kind, data, cwd):
+    if kind == "edit" and data:
+        return kind, tuple(sorted({os.path.normpath(os.path.join(cwd, path)) for path in data}))
+    if kind == "shell":
+        if isinstance(data, list) and all(isinstance(part, str) for part in data):
+            if len(data) == 3 and os.path.basename(data[0]) in ("sh", "bash", "zsh") and data[1] in ("-c", "-lc", "-cl"):
+                data = data[2]
+            else:
+                return kind, tuple(data)
+        if isinstance(data, str):
+            try:
+                return kind, tuple(shlex.split(data))
+            except ValueError:
+                return kind, data
+    return None
+
+
+def _count_codex_actions(tools, files, commands, calls, outcomes, events, cwd):
+    by_id, by_action = {}, {}
+
+    def count(kind, data, failed):
+        if kind == "shell" and not failed:
+            _tool(tools, files, commands, "exec_command", {"command": data})
+        else:
+            tools[kind] += 1
+            if kind == "edit" and not failed:
+                files.update(_file_type(path) for path in dict.fromkeys(data))
+
+    for index, (kind, data, identifier, failed) in enumerate(events):
+        count(kind, data, failed)
+        if identifier is not None:
+            by_id.setdefault((identifier, kind), deque()).append(index)
+        if (key := _action_key(kind, data, cwd)) is not None:
+            by_action.setdefault(key, deque()).append(index)
+
+    matched = set()
+    for identifier, actions, failed in calls:
+        rejected, results = outcomes.get(identifier, (False, []))
+        if len(actions) != len(results):
+            rejected |= any(results)
+        for index, (kind, data) in enumerate(actions):
+            for matches in (by_id.get((identifier, kind)), by_action.get(_action_key(kind, data, cwd))):
+                while matches and matches[0] in matched:
+                    matches.popleft()
+                if matches:
+                    matched.add(matches.popleft())
+                    break
+            else:
+                action_failed = len(results) == len(actions) and results[index]
+                count(kind, data, failed or rejected or action_failed)
 
 
 def _parent_id(meta):
@@ -240,6 +387,8 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
     asked = False
     after_interrupt = False
     tools, files, commands = Counter(), Counter(), Counter()
+    codex_calls, codex_outcomes, codex_events = [], {}, []
+    completed_items, scored_calls = set(), set()
     inline = {"tools": Counter(), "files": Counter(), "commands": Counter()}
     interrupts = 0
     machine_opened = False
@@ -341,13 +490,24 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                 asked |= payload.get("name") == "request_user_input"
                 name = payload.get("name") or item
                 arguments = payload.get("arguments") or payload.get("input") or payload.get("action")
-                if isinstance(payload.get("call_id"), str):
+                identifier = payload.get("call_id")
+                if isinstance(identifier, str):
                     watch = links.watched_call(name, arguments)
                     if watch:
-                        watched[payload["call_id"]] = (watch, stamp)
-                _tool(tools, files, commands, name, arguments)
+                        watched[identifier] = (watch, stamp)
+                else:
+                    identifier = None
+                actions = list(_codex_actions(name, arguments))
+                if actions:
+                    codex_calls.append((identifier, actions, _codex_failed(payload)))
+                    if identifier is not None:
+                        scored_calls.add(identifier)
+                else:
+                    _tool(tools, files, commands, name, arguments)
             if kind == "response_item" and item in ("function_call_output", "custom_tool_call_output"):
                 call_id = payload.get("call_id")
+                if isinstance(call_id, str) and call_id in scored_calls:
+                    codex_outcomes[call_id] = _codex_output_status(payload)
                 if isinstance(call_id, str) and call_id in watched:
                     watch, started = watched.pop(call_id)
                     output = payload.get("output") if links.successful(payload) else None
@@ -363,6 +523,15 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
                     refs, workspaces = links.launch_result(output)
                     if refs or workspaces:
                         launches.append((refs, workspaces, started))
+            if kind == "event_msg" and item == "item_completed" and isinstance(completed := payload.get("item"), dict):
+                item_id = completed.get("id")
+                action = _codex_event(completed)
+                if action and not (isinstance(item_id, str) and item_id in completed_items):
+                    if isinstance(item_id, str):
+                        completed_items.add(item_id)
+                    identifier = completed.get("call_id") or payload.get("call_id") or item_id
+                    codex_events.append((*action, identifier if isinstance(identifier, str) else None,
+                                         _codex_failed(completed) or _codex_failed(payload)))
             if kind == "event_msg" and item == "turn_aborted":
                 interrupts += 1
                 after_interrupt = True
@@ -403,6 +572,7 @@ def _session(path, harness, origins, cutoff, now, reader, include_excerpts, dire
             if stamp is not None and stamp <= now:
                 timestamps.append(stamp)
     metadata = {key: meta[key] for key in ("cwd", "entrypoint", "originator") if isinstance(meta.get(key), str)}
+    _count_codex_actions(tools, files, commands, codex_calls, codex_outcomes, codex_events, metadata.get("cwd", ""))
     origin, _ = origins.tag(Call(harness, None, 0, "?", session_id=str(session_id), **metadata))
     reason = None
     if machine_session or parents or origin in ("workflow", "subagent", "codex/exec"):

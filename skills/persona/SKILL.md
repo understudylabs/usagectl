@@ -41,7 +41,7 @@ Preview the exact outgoing fields, substituting only the optional values the
 person supplied (omit their flags when skipped; quote shell arguments safely):
 
 ```sh
-uvx usagectl@0.4.1 persona publish --from AGENT --name NAME --location LOCATION --preview
+uvx usagectl@0.4.2 persona publish --from AGENT --name NAME --location LOCATION --preview
 ```
 
 Show the complete preview and explain that it publishes those fields to the
@@ -57,7 +57,8 @@ otherwise preview again and ask again. Never retry an uncertain publication.
 Keep the publication ID for sharing; never open its private deletion receipt,
 print its delete token, or send that token anywhere except through unpublish.
 The person can remove their most recent publication with
-`uvx usagectl@0.4.1 persona unpublish`, or use the printed command for a specific ID.
+`uvx usagectl@0.4.2 persona unpublish`, or use the printed
+`uvx usagectl@0.4.2 persona unpublish -- ID` command for a specific publication.
 On no, or if publication fails/offline, keep the saved PNG and the fallback /c
 link. Do not retry an uncertain publish automatically.
 
@@ -70,8 +71,8 @@ when not measurable). A published page also contains the name and location they 
 Only on yes, run the chosen command (`AGENT` is still claude or codex):
 
 ```sh
-uvx usagectl@0.4.1 persona post --from AGENT --to x
-uvx usagectl@0.4.1 persona post --from AGENT --to linkedin
+uvx usagectl@0.4.2 persona post --from AGENT --to x
+uvx usagectl@0.4.2 persona post --from AGENT --to linkedin
 ```
 
 If publication succeeded, add `--published=PUBLICATION_ID` to use its /p link.
@@ -105,7 +106,7 @@ the post text for pasting. Inspect only this editor. If a card preview still
 does not appear, run:
 
 ```sh
-uvx usagectl@0.4.1 persona copy-card --from AGENT
+uvx usagectl@0.4.2 persona copy-card --from AGENT
 ```
 
 Only when copy-card reports a successful copy and the browser shares that
@@ -116,7 +117,7 @@ for confirmation. They review the editor and click Post themselves. Never
 click Post, Sign in, Send or any equivalent publishing control.
 
 If offline or the person declines a share link, offer the standard PNG clipboard
-option and wait for yes. Use `uvx --offline usagectl@0.4.1 persona copy-card --from AGENT`,
+option and wait for yes. Use `uvx --offline usagectl@0.4.2 persona copy-card --from AGENT`,
 or give the local PNG path already printed if the offline package is unavailable.
 Only suggest Cmd+V after a successful copy; otherwise give the printed standard
 asset path for manual attachment. Open no browser and
@@ -140,7 +141,7 @@ selects the host for labeling and where the result is saved, not the log source.
    use this pinned version, even when `usagectl` is already installed:
 
    ```sh
-   uvx usagectl@0.4.1 persona --agent AGENT notice
+   uvx usagectl@0.4.2 persona --agent AGENT notice
    ```
 
    Display the whole privacy notice and ask the printed question. Keep the
@@ -156,7 +157,7 @@ selects the host for labeling and where the result is saved, not the log source.
    Let the agent's normal shell permission check apply; do not pre-approve it.
 
    ```sh
-   uvx usagectl@0.4.1 persona --agent AGENT begin CODE
+   uvx usagectl@0.4.2 persona --agent AGENT begin CODE
    ```
 
    If it returns a card or status folder, show that path and stop labeling.
@@ -176,8 +177,8 @@ selects the host for labeling and where the result is saved, not the log source.
    Do not label session length; the CLI measures it.
 
    ```sh
-   uvx usagectl@0.4.1 persona --agent AGENT batch
-   printf '%s\n' '["BD-","EPF"]' | uvx usagectl@0.4.1 persona --agent AGENT label BATCH_ID
+   uvx usagectl@0.4.2 persona --agent AGENT batch
+   printf '%s\n' '["BD-","EPF"]' | uvx usagectl@0.4.2 persona --agent AGENT label BATCH_ID
    ```
 
    Use the ID printed on the `Batch:` line and the actual JSON codes in row
@@ -191,7 +192,7 @@ selects the host for labeling and where the result is saved, not the log source.
 4. When the CLI says all batches are labeled, run:
 
    ```sh
-   uvx usagectl@0.4.1 persona --agent AGENT finish
+   uvx usagectl@0.4.2 persona --agent AGENT finish
    ```
 
    Wait if the command is still running. If its output was lost, run `finish`

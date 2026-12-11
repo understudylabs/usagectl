@@ -26,7 +26,7 @@ allowed-tools:
   - Bash(usagectl compare *)
   - Bash(usagectl prs *)
   - Bash(usagectl statusline --print-config)
-  - Bash(uvx usagectl@0.4.1 *)
+  - Bash(uvx usagectl@0.4.2 *)
 ---
 
 # usagectl
@@ -43,7 +43,7 @@ command gives the short answer in one step.
 Use the first that works, and use the same command for every call after it:
 
 1. `command -v usagectl` prints a path: run `usagectl`.
-2. `command -v uvx` prints a path: run `uvx usagectl@0.4.1`. The first run
+2. `command -v uvx` prints a path: run `uvx usagectl@0.4.2`. The first run
    downloads it from PyPI.
 3. Neither: stop and tell the user to install it, then ask again:
    `uv tool install usagectl` (or `pipx install usagectl`).

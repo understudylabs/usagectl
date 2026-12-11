@@ -1026,6 +1026,97 @@ class PersonaTest(unittest.TestCase):
                 self.assertEqual(sessions.local_label(row)[0], expected)
                 self.assertEqual(bool(row["commands"].get("commit")), name in {"commit", "chained", "shell", "docs", "mixed"})
 
+    def codex_tool_session(self, *events):
+        write(self.home / ".codex/sessions/example.jsonl", [
+            {"type": "session_meta", "payload": {"cwd": "/example/project"}},
+            codex_user("Update the synthetic color palette."), *events,
+        ])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
+    @staticmethod
+    def codex_exec(*, patch_text=None, command=None):
+        body = []
+        if patch_text is not None:
+            body.append("await tools.apply_patch(" + json.dumps(patch_text) + ");")
+        if command is not None:
+            body.append("await tools.exec_command({cmd: " + json.dumps(command) + "});")
+        return {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec",
+                "call_id": "example-exec", "input": "\n".join(body)}}
+
+    @staticmethod
+    def codex_completed(kind, **fields):
+        return {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": kind, **fields}}}
+
+    def test_exec_records_literal_patch_paths_and_commits(self):
+        row = self.codex_tool_session(self.codex_exec(
+            patch_text="*** Begin Patch\n*** Update File: palette.mjs\n*** End Patch",
+            command="git add palette.mjs && git commit -m 'Adjust colors'",
+        ))
+        self.assertEqual(row["files"], {"code": 1})
+        self.assertEqual(row["commands"], {"commit": 1})
+        self.assertEqual(sessions.local_label(row)[0], "B")
+
+    def test_completed_items_record_edits_commands_and_read_tools(self):
+        row = self.codex_tool_session(
+            self.codex_completed("FileChange", changes={"palette.astro": {"type": "add"}}, status="completed"),
+            self.codex_completed("CommandExecution", command=["/bin/zsh", "-lc", "git commit -m colors"], exit_code=0),
+            self.codex_completed("McpToolCall", status="completed"), self.codex_completed("ImageView"),
+        )
+        self.assertEqual(row["tools"], {"edit": 1, "shell": 1, "other": 1, "read": 1})
+        self.assertEqual(row["files"], {"ui": 1})
+        self.assertEqual(row["commands"], {"commit": 1})
+        self.assertEqual(sessions.local_label(row)[0], "B")
+
+    def test_each_edit_and_commit_is_counted_once_across_log_forms(self):
+        command = "git commit -m colors"
+        row = self.codex_tool_session(
+            self.codex_exec(patch_text="*** Begin Patch\n*** Add File: palette.mjs\n*** End Patch", command=command),
+            self.codex_completed("FileChange", id="patch-result", changes={"/example/project/palette.mjs": {"type": "add"}}),
+            self.codex_completed("CommandExecution", id="commit-result", command=["/bin/zsh", "-lc", command], exit_code=0),
+        )
+        self.assertEqual(row["tools"], {"edit": 1, "shell": 1})
+        self.assertEqual(row["files"], {"code": 1})
+        self.assertEqual(row["commands"], {"commit": 1})
+
+    def test_read_only_exec_is_not_building(self):
+        row = self.codex_tool_session(self.codex_exec(command="rg 'git commit|tools.apply_patch' palette.mjs"))
+        self.assertEqual(row["files"], {})
+        self.assertEqual(row["commands"], {"other": 1})
+        self.assertEqual(sessions.local_label(row)[0], "E")
+        self.assertEqual(sessions.local_label(self.codex_tool_session())[0], "-")
+
+    def test_failed_or_rejected_actions_are_not_building(self):
+        patch_text = "*** Begin Patch\n*** Update File: palette.mjs\n*** End Patch"
+        command = "git commit -m colors"
+        output = {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "example-exec",
+                  "output": [{"type": "input_text", "text": 'Output:\n{"status":"rejected"}\n{"exit_code":1}'}]}}
+        for events in (
+            (output,),
+            (self.codex_completed("FileChange", changes={"palette.mjs": {"type": "update"}}, status="rejected"),
+             self.codex_completed("CommandExecution", command=["git", "commit", "-m", "colors"], exit_code=1)),
+        ):
+            with self.subTest(events=events):
+                row = self.codex_tool_session(self.codex_exec(patch_text=patch_text, command=command), *events)
+                self.assertEqual((row["files"], row["commands"]), ({}, {}))
+                self.assertEqual(sessions.local_label(row)[0], "E")
+
+    def test_common_file_types_keep_docs_and_unknown_separate(self):
+        groups = {
+            "code": "mjs cjs mts cts cs php dart scala ex exs erl hs clj lua r jl zig cc cxx hpp hh m mm pl ps1 bash zsh gradle",
+            "ui": "astro sass less",
+            "data": "proto graphql gql xml",
+            "infra": "ini cfg conf",
+        }
+        for kind, suffixes in groups.items():
+            for suffix in suffixes.split():
+                with self.subTest(suffix=suffix):
+                    self.assertEqual(sessions._file_type("palette." + suffix), kind)
+        for path, kind in ((".env.example", "infra"), ("docs/palette.mjs", "docs"), ("README.md", "docs"),
+                           ("scratch", "other"), ("palette.tmp", "other")):
+            self.assertEqual(sessions._file_type(path), kind)
+
     def test_steering_uses_context_and_checks_both_harnesses(self):
         for agent in ("claude", "codex"):
             folder = self.home / (".claude/projects/test" if agent == "claude" else ".codex/sessions")

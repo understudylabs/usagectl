@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from tests.test_persona import NOW, Terminal, write_sessions
-from usagectl import cli, persona, persona_card as card, persona_publish as publisher, persona_social as social
+from usagectl import __version__, cli, persona, persona_card as card, persona_publish as publisher, persona_social as social
 
 
 class PublishTest(unittest.TestCase):
@@ -67,6 +67,7 @@ class PublishTest(unittest.TestCase):
         status, output, error = self.confirm()
         self.assertEqual((status, error), (0, ""))
         self.assertIn("/p/test-card", output)
+        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish -- test-card", output)
         self.assertNotIn(token, output)
         path = self.home / ".usagectl-persona/published/test-card.json"
         self.assertEqual(json.loads(path.read_text())["delete_token"], token)
@@ -74,25 +75,60 @@ class PublishTest(unittest.TestCase):
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
         self.assertEqual(json.loads(request.data), {"instrument": "violin", "type": "BPCS", "from": "terminal", "scores": [100, 0, 100, 0]})
-        with patch.object(social, "open_editor", return_value=0) as editor:
-            self.assertEqual(self.command("persona", "post", "--to", "x", "--published", "test-card")[0], 0)
-            self.assertEqual(editor.call_args.kwargs["share_link"], social.SHARE_BASE + "/p/test-card")
-        self.assertEqual(self.command("persona", "unpublish")[0], 0)
+        issued = social.SHARE_BASE
+        with patch.object(social, "SHARE_BASE", "https://next.example.invalid"):
+            with patch.object(social, "open_editor", return_value=0) as editor:
+                self.assertEqual(self.command("persona", "post", "--to", "x", "--published", "test-card")[0], 0)
+                self.assertEqual(editor.call_args.kwargs["share_link"], issued + "/p/test-card")
+            response.status = 204
+            response.geturl.return_value = issued + "/api/publish/test-card"
+            self.assertEqual(self.command("persona", "unpublish")[0], 0)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "DELETE")
+        self.assertEqual(request.full_url, issued + "/api/publish/test-card")
         self.assertEqual(request.get_header("Authorization"), "Bearer " + token)
         self.assertFalse(path.exists())
 
+    def save_deletion_receipt(self, url):
+        receipt = {"id": "test-card", "url": url, "delete_token": "made-up-delete-token-for-tests"}
+        path = self.home / ".usagectl-persona/published/test-card.json"
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        path.write_text(json.dumps(receipt))
+        return path
+
+    @patch.object(publisher, "build_opener")
+    def test_only_a_not_found_response_from_the_issuing_origin_removes_the_receipt(self, opener):
+        origin = "https://issued.example.invalid:8443"
+        for response_origin, code, success in ((origin, 404, True), ("https://issued.example.invalid", 404, False),
+                                               ("https://other.example.invalid:8443", 404, False), (origin, 302, False)):
+            with self.subTest(response_origin=response_origin, code=code):
+                path = self.save_deletion_receipt(origin + "/p/test-card")
+                opener.return_value.open.side_effect = HTTPError(response_origin + "/api/publish/test-card",
+                                                                code, "response", {}, None)
+                status, out, err = self.command("persona", "unpublish", "test-card")
+                self.assertEqual((status, path.exists()), (0, False) if success else (1, True))
+                if not success:
+                    self.assertNotIn("Removed published card", out)
+                    self.assertIn("deletion receipt is still saved", err)
+                self.assertEqual(opener.return_value.open.call_args.args[0].full_url, origin + "/api/publish/test-card")
+                opener.assert_called_with(publisher._NoRedirect)
+
+    @patch.object(publisher, "build_opener")
+    def test_non_https_receipt_is_retained_without_a_request(self, opener):
+        path = self.save_deletion_receipt("http://issued.example.invalid/p/test-card")
+        status, out, err = self.command("persona", "unpublish", "test-card")
+        self.assertEqual((status, out, path.exists()), (1, "", True))
+        self.assertIn("must use HTTPS", err)
+        self.assertIn("deletion receipt is still saved", err)
+        opener.assert_not_called()
+
     @patch.object(publisher, "build_opener")
     def test_failure_preserves_deletion_receipt_and_does_not_retry_publish(self, opener):
-        receipt = {"id": "test-card", "url": social.SHARE_BASE + "/p/test-card",
-                   "delete_token": "made-up-delete-token-for-tests"}
-        path = self.home / ".usagectl-persona/published/test-card.json"
-        path.parent.mkdir(mode=0o700)
-        path.write_text(json.dumps(receipt))
+        path = self.save_deletion_receipt("https://issued.example.invalid/p/test-card")
         opener.return_value.open.side_effect = URLError("offline")
         result = self.command("persona", "unpublish", "test-card")
         self.assertEqual(result[0], 1)
+        self.assertIn("deletion receipt is still saved", result[2])
         self.assertTrue(path.exists())
         result = self.confirm()
         self.assertEqual(result[0], 1)
@@ -167,7 +203,7 @@ class PublishTest(unittest.TestCase):
                 self.assertNotIn(receipt["delete_token"], result[1] + result[2])
                 if rollback_fails:
                     self.assertIn("Publication ID: ---", result[2])
-                    self.assertIn("usagectl persona unpublish -- ---", result[2])
+                    self.assertIn(f"uvx usagectl@{__version__} persona unpublish -- ---", result[2])
                     recovery = self.home / ".usagectl-persona/recovery----.json"
                     self.assertEqual(stat.S_IMODE(recovery.stat().st_mode), 0o600)
                     with patch.object(publisher, "unpublish"):

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import __version__
 from . import persona_card as card
 from . import persona_route as route
 from . import persona_sessions as sessions
@@ -290,6 +291,10 @@ def _publication_path(home, identifier):
     return _publication_folder(home) / (identifier + ".json")
 
 
+def _remove_command(identifier):
+    return f"uvx usagectl@{__version__} persona unpublish -- {identifier}"
+
+
 def _publish_card(location, args, out, err, stdin):
     # Import the network client only for an explicit publish action.
     from . import persona_publish as publisher
@@ -343,11 +348,11 @@ def _publish_card(location, args, out, err, stdin):
                                      "and rollback is unconfirmed. Do not publish again. Contact the share-site operator "
                                      "with this ID to remove the card; no deletion token was printed.") from None
                 raise ValueError("Publication ID: " + receipt["id"] + ". Rollback is unconfirmed. A private recovery "
-                                 "receipt was saved. Run: usagectl persona unpublish -- " + receipt["id"]) from None
+                                 "receipt was saved. Run: " + _remove_command(receipt["id"])) from None
             raise ValueError("Could not save the deletion receipt. The published card was removed automatically; "
                              "nothing remains published.") from None
     out.write("Published card: " + receipt["url"] + "\n")
-    out.write("Remove it with: usagectl persona unpublish -- " + receipt["id"] + "\n")
+    out.write("Remove it with: " + _remove_command(receipt["id"]) + "\n")
     return receipt["id"]
 
 
@@ -365,9 +370,17 @@ def _unpublish(home, identifier, out):
             path = _publication_path(home, identifier)
             if not path.is_file():
                 path = folder.parent / ("recovery-" + identifier + ".json")
-        receipt = _load(path)
+        try:
+            receipt = _load(path)
+        except (OSError, ValueError):
+            if path.is_file():
+                raise ValueError("Could not read the deletion receipt." + publisher.RECEIPT_SAVED) from None
+            raise
         publisher.unpublish(receipt)
-        path.unlink()
+        try:
+            path.unlink()
+        except OSError:
+            raise ValueError("The published card is gone, but the local deletion receipt could not be removed.") from None
     out.write("Removed published card: " + receipt["url"] + "\n")
     return 0
 
@@ -381,7 +394,7 @@ def _post(location, args, out):
         if (fields["type"] != code or fields["from"] != social.SOURCES[args.source]
                 or fields.get("scores") != scores):
             raise ValueError("That published link is for a different card. Publish this card or use the fallback link.")
-        link = social.SHARE_BASE + "/p/" + args.published
+        link = receipt["url"]
     return social.open_editor(code, args.source, args.destination, location / "card.png", out,
                               scores=scores, image_only=args.image_only, share_link=link,
                               linkedin_fallback=getattr(args, "linkedin_fallback", False))

@@ -127,8 +127,9 @@ class NoNetworkTest(unittest.TestCase):
                     elif name == "persona_publish.py":
                         # The explicit publish/unpublish commands are the only
                         # opt-in network client; normal reports never import it.
-                        self.assertEqual(re.findall(r"^\s*from (urllib\.\w+) import", text, re.M),
-                                         ["urllib.error", "urllib.request"])
+                        self.assertEqual(re.findall(r"^\s*(from urllib\.\w+ import [^\n]+)$", text, re.M),
+                                         ["from urllib.error import HTTPError, URLError", "from urllib.parse import urlsplit",
+                                          "from urllib.request import HTTPRedirectHandler, Request, build_opener"])
                         self.assertNotRegex(text, r"^\s*(?:import|from) (?:socket|http|requests|ssl)\b")
                     else:
                         self.assertIsNone(self.NET.search(text), name)
