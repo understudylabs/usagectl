@@ -6,6 +6,7 @@
     "url": "https://github.com/understudylabs"
   },
   "homepage": "https://github.com/understudylabs/usagectl",
+  "documentationUrl": "https://github.com/understudylabs/usagectl",
   "repository": "https://github.com/understudylabs/usagectl",
   "keywords": ["usage", "cost", "tokens", "prompt-cache", "claude-code", "codex"]
 }
