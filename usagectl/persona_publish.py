@@ -98,16 +98,41 @@ def publish(fields):
 
 def _https_origin(url):
     if not isinstance(url, str) or re.search(r"[\s\x00-\x1f\x7f\\]", url):
-        return None
+        raise ValueError("The saved publication URL is invalid.")
     try:
         parts = urlsplit(url)
-        host, port = parts.hostname, parts.port
     except ValueError:
-        return None
-    if parts.scheme != "https" or not host or parts.username is not None:
-        return None
+        raise ValueError("The saved publication URL is invalid.") from None
+    if parts.scheme != "https":
+        raise ValueError("The saved publication URL must use HTTPS.")
+    if parts.username is not None:
+        raise ValueError("The saved publication URL must not include user information.")
+    host = parts.hostname
+    if not host:
+        raise ValueError("The saved publication URL must include a host.")
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValueError("The saved publication URL has an invalid port.") from None
+    if parts.netloc.endswith(":") or port == 0:
+        raise ValueError("The saved publication URL has an invalid port.")
     authority = f"[{host}]" if ":" in host else host
     return "https://" + authority + (f":{port}" if port not in (None, 443) else "")
+
+
+def publication_address(receipt):
+    url = receipt.get("url") if isinstance(receipt, dict) else None
+    try:
+        return url, _https_origin(url)
+    except ValueError as error:
+        raise ValueError(str(error) + RECEIPT_SAVED) from None
+
+
+def _same_origin(url, origin):
+    try:
+        return _https_origin(url) == origin
+    except ValueError:
+        return False
 
 
 def unpublish(receipt):
@@ -121,19 +146,17 @@ def unpublish(receipt):
     token = receipt.get("delete_token")
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{16,512}", token):
         raise ValueError("Invalid saved deletion token." + RECEIPT_SAVED)
-    origin = _https_origin(receipt.get("url"))
-    if origin is None:
-        raise ValueError("The saved publication URL must use HTTPS." + RECEIPT_SAVED)
+    _, origin = publication_address(receipt)
     request = Request(origin + "/api/publish/" + identifier,
                       headers={"Authorization": "Bearer " + token}, method="DELETE")
     try:
         with build_opener(_NoRedirect).open(request, timeout=20) as response:
-            if (_https_origin(response.geturl()) != origin or not isinstance(response.status, int)
+            if (not _same_origin(response.geturl(), origin) or not isinstance(response.status, int)
                     or not 200 <= response.status < 300):
                 raise ValueError("Could not confirm removal from the publication site." + RECEIPT_SAVED)
             response.read(8192)
     except HTTPError as error:
-        if error.code != 404 or _https_origin(error.filename) != origin:
+        if error.code != 404 or not _same_origin(error.filename, origin):
             raise ValueError(f"Could not remove the published card (HTTP {error.code})." + RECEIPT_SAVED) from None
     except (URLError, OSError, HTTPException, EOFError):
         raise ValueError("Could not confirm removal. The deletion receipt is still saved; try unpublish again when online.") from None

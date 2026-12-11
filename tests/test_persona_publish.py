@@ -122,6 +122,29 @@ class PublishTest(unittest.TestCase):
         self.assertIn("deletion receipt is still saved", err)
         opener.assert_not_called()
 
+    @patch.object(social, "open_editor")
+    @patch.object(publisher, "build_opener")
+    def test_post_and_unpublish_reject_invalid_saved_addresses(self, opener, editor):
+        for url, message in (("http://issued.example.invalid/p/test-card", "must use HTTPS"),
+                             ("https://demo:example-secret@issued.example.invalid/p/test-card", "user information"),
+                             ("https://issued.example.invalid:not-a-port/p/test-card", "invalid port"),
+                             ("https://issued.example.invalid:65536/p/test-card", "invalid port"),
+                             ("https://issued.example.invalid:/p/test-card", "invalid port")):
+            with self.subTest(message=message):
+                path = self.save_deletion_receipt(url)
+                receipt = json.loads(path.read_text())
+                receipt["card"] = publisher.payload("BPCS", "local", [100, 0, 100, 0])
+                path.write_text(json.dumps(receipt))
+                for args in (("post", "--to", "x", "--published", "test-card"), ("unpublish", "test-card")):
+                    status, out, err = self.command("persona", *args)
+                    self.assertEqual((status, out, path.exists()), (1, "", True))
+                    self.assertIn(message, err)
+                    self.assertIn("deletion receipt is still saved", err)
+                    self.assertNotIn(url, err)
+                    self.assertNotIn("example-secret", err)
+        opener.assert_not_called()
+        editor.assert_not_called()
+
     @patch.object(publisher, "build_opener")
     def test_failure_preserves_deletion_receipt_and_does_not_retry_publish(self, opener):
         path = self.save_deletion_receipt("https://issued.example.invalid/p/test-card")

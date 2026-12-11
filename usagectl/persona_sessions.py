@@ -36,12 +36,19 @@ FILE_TYPES = {
     "infra": {".tf", ".yaml", ".yml", ".toml", ".nix", ".hcl", ".ini", ".cfg", ".conf"},
     "data": {".sql", ".csv", ".json", ".jsonl", ".ipynb", ".parquet", ".proto", ".graphql", ".gql", ".xml"},
 }
+LOCK_FILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "packages.lock.json",
+              ".terraform.lock.hcl", "conda-lock.yml", "conda-lock.yaml"}
+TEMP_PATH = re.compile(r"^/(?:tmp|(?:private/)?var/(?:folders|tmp)|private/tmp)/|"
+                       r"^[a-z]:/(?:temp/|windows/temp/|.*?/(?:appdata/local|local settings)/temp/)")
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete|Move to)(?: File)?: (.+)$", re.MULTILINE)
-JS_STRING = r'''(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)'''
+JS_STRING_BODIES = [(quote, rf"{quote}(?:[^{quote}\\]|\\[\s\S])*") for quote in ('"', "'", "`")]
+JS_STRING = "|".join(body + quote for quote, body in JS_STRING_BODIES)
+JS_TOKEN = "|".join(body + rf"(?:{quote}|\\?\Z)" for quote, body in JS_STRING_BODIES)
 EXEC_ARGUMENT = re.compile(
     r'''\btools\.(?:(apply_patch)\s*\(\s*|(exec_command)\s*\(\s*\{\s*["']?(?:cmd|command)["']?\s*:\s*)'''
-    rf"({JS_STRING})(?=\s*[,\)}}])|{JS_STRING}|//[^\n]*|/\*[\s\S]*?\*/"
+    rf"({JS_STRING})(?=\s*[,\)}}])|{JS_TOKEN}|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)"
 )
+SHELL_ESCAPES = str.maketrans("", "", "\\\"'")
 CODEX_TOOL_EVENTS = {"McpToolCall": "other", "DynamicToolCall": "other", "CollabToolCall": "other",
                      "ImageView": "read", "WebSearch": "search", "ImageGeneration": "other"}
 COMMANDS = {
@@ -145,9 +152,11 @@ def _text(content):
 
 
 def _file_type(path):
-    folders = path.lower().replace("\\", "/").split("/")
-    filename = folders[-1]
-    if filename in ("readme", "license", "changelog") or "docs" in folders[:-1]:
+    normalized = path.lower().replace("\\", "/")
+    filename = normalized.rsplit("/", 1)[-1]
+    if filename in LOCK_FILES or filename.endswith((".lock", ".lockfile")) or TEMP_PATH.match(normalized):
+        return "other"
+    if filename in ("readme", "license", "changelog"):
         return "docs"
     if filename in ("dockerfile", "makefile", ".env") or filename.startswith(".env."):
         return "infra"
@@ -169,6 +178,10 @@ def _git_commit(parts, unwrap=True):
 
 
 def _has_commit(command, unwrap=True):
+    if "git" not in command or "commit" not in command:
+        plain = command.translate(SHELL_ESCAPES)
+        if "git" not in plain or "commit" not in plain:
+            return False
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
         lexer.whitespace = " \t\r"
@@ -327,6 +340,7 @@ def _action_key(kind, data, cwd):
 
 def _count_codex_actions(tools, files, commands, calls, outcomes, events, cwd):
     by_id, by_action = {}, {}
+    call_kinds = {kind for _, actions, _ in calls for kind, _ in actions}
 
     def count(kind, data, failed):
         if kind == "shell" and not failed:
@@ -338,6 +352,8 @@ def _count_codex_actions(tools, files, commands, calls, outcomes, events, cwd):
 
     for index, (kind, data, identifier, failed) in enumerate(events):
         count(kind, data, failed)
+        if kind not in call_kinds:
+            continue
         if identifier is not None:
             by_id.setdefault((identifier, kind), deque()).append(index)
         if (key := _action_key(kind, data, cwd)) is not None:

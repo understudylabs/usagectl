@@ -8,6 +8,7 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -1077,12 +1078,13 @@ class PersonaTest(unittest.TestCase):
         folder = self.home / ".claude/projects/example"
         for name, command, files, expected in (
             ("commit", "git commit -m 'sample'", [], "B"),
+            ("split-words", r'''g\it com"mit" -m 'sample' ''', [], "B"),
             ("chained", "git add . && git -C example commit -m 'sample' && git push", [], "B"),
             ("shell", ["/bin/zsh", "-lc", "git commit -m 'sample'"], [], "B"),
             ("push", "git push", [], "E"),
             ("quoted", "echo 'git commit -m sample'", [], "E"),
             ("dry", "git commit --dry-run", [], "E"),
-            ("docs", "git commit -m 'notes'", ["docs/example.py", "guide.md"], "E"),
+            ("docs", "git commit -m 'notes'", ["docs/example.rst", "guide.md"], "E"),
             ("mixed", "git commit -m 'mixed'", ["guide.md", "palette.py"], "B"),
         ):
             with self.subTest(name=name):
@@ -1093,7 +1095,8 @@ class PersonaTest(unittest.TestCase):
                 rows, _ = sessions.collect(self.home, self.env, NOW, include_excerpts=False)
                 row = next(row for row in rows if row["id"] == name)
                 self.assertEqual(sessions.local_label(row)[0], expected)
-                self.assertEqual(bool(row["commands"].get("commit")), name in {"commit", "chained", "shell", "docs", "mixed"})
+                self.assertEqual(bool(row["commands"].get("commit")),
+                                 name in {"commit", "split-words", "chained", "shell", "docs", "mixed"})
 
     def codex_tool_session(self, *events):
         write(self.home / ".codex/sessions/example.jsonl", [
@@ -1156,6 +1159,16 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(sessions.local_label(row)[0], "E")
         self.assertEqual(sessions.local_label(self.codex_tool_session())[0], "-")
 
+    def test_large_unterminated_exec_literal_finishes_promptly(self):
+        program = r'''
+from usagectl.persona_sessions import _codex_actions
+
+prefix = 'tools.exec_command({cmd:"git status"}); tools.apply_patch("'
+malformed = prefix + (r'\"' * (1024 * 1024))[:1024 * 1024 - len(prefix)]
+assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
+'''
+        subprocess.run([sys.executable, "-c", program], check=True, timeout=5)
+
     def test_failed_or_rejected_actions_are_not_building(self):
         patch_text = "*** Begin Patch\n*** Update File: palette.mjs\n*** End Patch"
         command = "git commit -m colors"
@@ -1182,9 +1195,26 @@ class PersonaTest(unittest.TestCase):
             for suffix in suffixes.split():
                 with self.subTest(suffix=suffix):
                     self.assertEqual(sessions._file_type("palette." + suffix), kind)
-        for path, kind in ((".env.example", "infra"), ("docs/palette.mjs", "docs"), ("README.md", "docs"),
+        for path, kind in ((".env.example", "infra"), ("docs/palette.mjs", "code"), ("README.md", "docs"),
+                           ("/example/apps/docs/src/page.tsx", "ui"), ("docs/guide.md", "docs"),
+                           ("LICENSE", "docs"), ("docs/CHANGELOG", "docs"),
                            ("scratch", "other"), ("palette.tmp", "other")):
             self.assertEqual(sessions._file_type(path), kind)
+
+    def test_lock_files_do_not_count_as_building(self):
+        for name in ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "composer.lock", "yarn.lock",
+                     "uv.lock", "bun.lockb", "packages.lock.json", ".terraform.lock.hcl", "conda-lock.yml"):
+            with self.subTest(name=name):
+                self.assertEqual(sessions._file_type("/example/project/" + name), "other")
+
+    def test_system_temporary_paths_do_not_count_as_building(self):
+        for directory in ("/tmp", "/private/tmp", "/var/tmp", "/var/folders/demo", "/private/var/folders/demo",
+                          r"C:\Windows\Temp", r"D:\Users\Demo\AppData\Local\Temp",
+                          r"C:\Documents and Settings\Demo\Local Settings\Temp"):
+            with self.subTest(directory=directory):
+                self.assertEqual(sessions._file_type(directory + "/palette.mjs"), "other")
+        self.assertEqual(sessions._file_type("/example/project/tmp/palette.mjs"), "code")
+        self.assertEqual(sessions._file_type("/tmp-project/palette.mjs"), "code")
 
     def test_steering_uses_context_and_checks_both_harnesses(self):
         for agent in ("claude", "codex"):

@@ -394,12 +394,13 @@ def _post(location, args, out):
     code, scores = _public_result(location)
     link = None
     if args.published and not args.image_only:
+        from . import persona_publish as publisher
         receipt = _load(_publication_path(location.parent.parent, args.published))
+        link, _ = publisher.publication_address(receipt)
         fields = receipt["card"]
         if (fields["type"] != code or fields["from"] != social.SOURCES[args.source]
                 or fields.get("scores") != scores):
             raise ValueError("That published link is for a different card. Publish this card or use the fallback link.")
-        link = receipt["url"]
     return social.open_editor(code, args.source, args.destination, location / "card.png", out,
                               scores=scores, image_only=args.image_only, share_link=link,
                               linkedin_fallback=getattr(args, "linkedin_fallback", False))
