@@ -4,16 +4,21 @@ import hashlib
 import json
 import os
 import secrets
+import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import persona_card as card
 from . import persona_route as route
 from . import persona_sessions as sessions
+from . import persona_social as social
 
 MIN_CARD = 20
 MIN_SHARE = 100
+# Replace with the Ploy claim page when available. An unset URL prints no claim.
+HOODIE_URL = "https://PLOY_LINK_TBD"
 MORE_FOLDERS = ("Sessions in other folders? Set CLAUDE_CONFIG_DIR or CODEX_HOME to a comma-separated list of "
                 "folders, including the ones above, and run again.")
 CONSENT_SECONDS = 600
@@ -50,6 +55,21 @@ def add_parser(sub):
     actions.add_parser("finish", help="make the card or show the saved result again")
     share = actions.add_parser("share", help="optionally print four on-device scores; run in your own terminal")
     share.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
+    post = actions.add_parser("post", help="open a post editor only after confirming sharing in the skill")
+    post.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
+    post.add_argument("--to", dest="destination", choices=("x", "linkedin"), required=True)
+    post.add_argument("--image-only", action="store_true", help="copy the PNG instead of sharing a link (macOS)")
+    post.add_argument("--published", help="use the link of this saved publication instead of the fallback link")
+    clipboard = actions.add_parser("copy-card", help="copy the standard card PNG to the macOS clipboard")
+    clipboard.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
+    publish = actions.add_parser("publish", help="opt in to publishing only the public card fields to the wall")
+    publish.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
+    publish.add_argument("--name", default="")
+    publish.add_argument("--location", default="")
+    publish.add_argument("--preview", action="store_true", help="print the exact outgoing fields without sending")
+    publish.add_argument("--confirm", action="store_true", help="publish after the person confirmed the preview in chat")
+    unpublish = actions.add_parser("unpublish", help="remove a published card using its private deletion receipt")
+    unpublish.add_argument("publication_id", nargs="?", help="defaults to the most recent saved publication")
 
 
 def _yes(stdin, err, text):
@@ -151,6 +171,8 @@ def _notice(location, folders, blocked=False, unknown=False, hosts=(), agent=Non
                   + "Persona sends no session data to Orchestra. "
                   + (GATEWAY_EXCERPTS + " " if agent and not blocked else "")
                   + "Sharing scores is separate and optional.")
+    if agent:
+        notice.append("Your agent will display the shareable instrument PNG in chat. The private SVG stays local.")
     return "\n".join(notice) + "\n"
 
 
@@ -161,6 +183,13 @@ def _fingerprint(folders, blocked, unknown, hosts):
 
 def _quiet_result(location):
     return f"Card or status folder: {_folder_text(location)}/\n"
+
+
+def _hoodie_line(instrument, source):
+    if not HOODIE_URL or "TBD" in HOODIE_URL:
+        return ""
+    return (f"Claim a limited edition anti ai ai club hoodie: {HOODIE_URL}"
+            f"?from={social.SOURCES[source]}#{social.slug(instrument)}\n")
 
 
 def _finish(location, state, out, env, quiet=False):
@@ -180,13 +209,17 @@ def _finish(location, state, out, env, quiet=False):
     _save(location / "scores.json", {"scores_by_method": scores_by_method,
                                     "count": state["count"], "steerable": state["steerable"]})
     response = _quiet_result(location) if quiet else _result_text(location, state, profile)
+    public_type = profile["type"]
     if "request" in state:
         receipt = {key: state[key] for key in ("request", "count", "batches")}
-        _save(location / "run.json", dict(receipt, finished=response))
-    return _show_result(location, response, out, env, quiet=quiet)
+        public_scores = (local_scores if not quiet and method == card.METHOD and not _share_problem(state)
+                         else None)
+        _save(location / "run.json", dict(receipt, finished=response, public_type=public_type,
+                                         public_scores=public_scores))
+    return _show_result(location, response, out, env, quiet=quiet, public_type=public_type)
 
 
-def _show_result(location, response, out, env, *, quiet, restore=True):
+def _show_result(location, response, out, env, *, quiet, restore=True, public_type=None):
     out.write(response)
     out.flush()
     svg_path, png_path = location / "card.svg", location / "card.png"
@@ -200,10 +233,12 @@ def _show_result(location, response, out, env, *, quiet, restore=True):
     if quiet:
         if restore and has_png:
             card.open_local(png_path, env)
-    elif has_png:
+    if has_png and (not quiet or public_type):
         out.write(f"PNG: {_folder_text(location)}/card.png\n")
-    elif restore:
+    elif restore and not quiet:
         out.write("No PNG saved. The SVG is still available.\n")
+    if public_type in card.TYPES:
+        out.write(_hoodie_line(card.TYPES[public_type][0], location.name))
     out.flush()
     return 0
 
@@ -214,6 +249,109 @@ def _has_local_card(location):
     except (OSError, ValueError):
         return False
     return isinstance(profile, dict) and profile.get("method") == card.REFERENCE_METHOD
+
+
+def _public_result(location):
+    profile = _load(location / "card.json")
+    code = profile["type"]
+    if code not in card.TYPES:
+        raise ValueError("No valid Persona card found. Run Persona first.")
+    scores = None
+    receipt = location / "run.json"
+    if receipt.is_file():
+        state = _load(receipt)
+        # Saved only when _result_text printed these numbers with this card.
+        # Quiet on-device results never expose their private scores.
+        scores = state.get("public_scores")
+    return code, scores
+
+
+def _publication_folder(home):
+    return home / ".usagectl-persona" / "published"
+
+
+def _publication_path(home, identifier):
+    if (not identifier or len(identifier) > 128 or not identifier.isascii()
+            or not identifier.replace("-", "").replace("_", "").isalnum()):
+        raise ValueError("Invalid publication ID.")
+    return _publication_folder(home) / (identifier + ".json")
+
+
+def _publish_card(location, args, out, err, stdin):
+    # Import the network client only for an explicit publish action.
+    from . import persona_publish as publisher
+    code, scores = _public_result(location)
+    fields = publisher.payload(code, args.source, scores, args.name, args.location)
+    out.write("Exactly these fields will be published to " + social.SHARE_BASE + "/wall:\n")
+    out.write(json.dumps(fields, ensure_ascii=False, indent=2) + "\n")
+    out.flush()
+    if args.preview:
+        return None
+    if not args.confirm and not _yes(stdin, err, "OK to publish exactly these fields? [y/N] "):
+        out.write("Nothing published. The fallback link and saved PNG are still available.\n")
+        return None
+    home = location.parent.parent
+    with _run_lock(_publication_folder(home)):
+        receipt = publisher.publish(fields)
+        _save(_publication_path(home, receipt["id"]), receipt)
+    out.write("Published card: " + receipt["url"] + "\n")
+    out.write("Remove it with: usagectl persona unpublish " + receipt["id"] + "\n")
+    return receipt["id"]
+
+
+def _unpublish(home, identifier, out):
+    from . import persona_publish as publisher
+    folder = _publication_folder(home)
+    with _run_lock(folder):
+        if identifier is None:
+            paths = sorted(folder.glob("*.json"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+            if not paths:
+                raise ValueError("No saved publication found.")
+            path = paths[0]
+        else:
+            path = _publication_path(home, identifier)
+        receipt = _load(path)
+        publisher.unpublish(receipt)
+        path.unlink()
+    out.write("Removed published card: " + receipt["url"] + "\n")
+    return 0
+
+
+def _post(location, args, out):
+    code, scores = _public_result(location)
+    link = None
+    if args.published and not args.image_only:
+        receipt = _load(_publication_path(location.parent.parent, args.published))
+        fields = receipt["card"]
+        if (fields["type"] != code or fields["from"] != social.SOURCES[args.source]
+                or fields.get("scores") != scores):
+            raise ValueError("That published link is for a different card. Publish this card or use the fallback link.")
+        link = social.SHARE_BASE + "/p/" + args.published
+    return social.open_editor(code, args.source, args.destination, location / "card.png", out,
+                              scores=scores, image_only=args.image_only, share_link=link)
+
+
+def _terminal_followup(location, out, err, stdin):
+    identifier = None
+    if _yes(stdin, err, "Publish your card to the wall and get a link to share? [y/N] "):
+        err.write("Name (optional, Enter to skip): ")
+        err.flush()
+        name = stdin.readline().strip()
+        err.write("Location (optional, Enter to skip): ")
+        err.flush()
+        city = stdin.readline().strip()
+        options = SimpleNamespace(source="local", name=name, location=city, preview=False, confirm=False)
+        try:
+            identifier = _publish_card(location, options, out, err, stdin)
+        except ValueError as error:
+            err.write(str(error) + "\nUsing the fallback link and saved PNG instead.\n")
+    err.write("Share your card on X or LinkedIn? [x/l/skip] ")
+    err.flush()
+    destination = {"x": "x", "l": "linkedin"}.get(stdin.readline().strip().lower())
+    if destination and _yes(stdin, err, "This shares only what's on your card. OK? [y/N] "):
+        options = SimpleNamespace(source="local", destination=destination, image_only=False, published=identifier)
+        return _post(location, options, out)
+    return 0
 
 
 def _result_text(location, state, profile):
@@ -270,8 +408,11 @@ def _share(location, stdin, out, err):
     return 0
 
 
-def _begin_response(location, state, out, err):
+def _begin_response(location, state, out, err, env, restore=True):
     if not state["request"]["use_agent"]:
+        if state.get("finished"):
+            return _show_result(location, state["finished"], out, env, quiet=True,
+                                restore=restore, public_type=state.get("public_type"))
         out.write(_quiet_result(location))
         out.flush()
         return 0
@@ -303,7 +444,7 @@ def _collect(location, home, env, now, request, out, err):
         if request:
             state = {"request": request, "count": len(rows), "batches": {}, "finished": None}
             _save(location / "run.json", state)
-            code = _begin_response(location, state, out, err)
+            code = _begin_response(location, state, out, err, env)
             if quiet:
                 card.open_local(location / "status.txt", env)
             return code
@@ -319,7 +460,7 @@ def _collect(location, home, env, now, request, out, err):
         state.update(run=secrets.token_hex(8), summaries=[sessions.digest(row) for row in selected], labels=[],
                      lengths=[sessions.length_label(row) for row in selected])
         _save(location / "run.json", state)
-        return _begin_response(location, state, out, err)
+        return _begin_response(location, state, out, err, env)
     return _finish(location, state, out, env, quiet)
 
 
@@ -389,8 +530,10 @@ def _agent_run(args, home, location, folders, env, now, out, err, stdin, locked)
     if blocked and action != "begin":
         if action != "finish":
             raise ValueError(GATEWAY)
+        local_card = _has_local_card(location)
+        saved = _load(location / "run.json") if local_card else {}
         return _show_result(location, _quiet_result(location), out, env, quiet=True,
-                            restore=locked and _has_local_card(location))
+                            restore=locked and local_card, public_type=saved.get("public_type"))
     path = location / "run.json"
     state = _load(path) if path.is_file() else None
     if action == "begin":
@@ -399,7 +542,7 @@ def _agent_run(args, home, location, folders, env, now, out, err, stdin, locked)
         if state and state["request"] == request:
             if locked and consent_path.is_file() and secrets.compare_digest(_load(consent_path)["code"], args.code):
                 consent_path.unlink()
-            return _begin_response(location, state, out, err)
+            return _begin_response(location, state, out, err, env, restore=locked)
         if not locked:
             raise ValueError(BUSY)
         if not consent_path.is_file():
@@ -419,7 +562,7 @@ def _agent_run(args, home, location, folders, env, now, out, err, stdin, locked)
         raise ValueError("Persona's method, folder or route changed. Show a fresh notice before continuing.")
     if action == "finish" and state.get("finished"):
         return _show_result(location, state["finished"], out, env,
-                            quiet=not state["request"]["use_agent"], restore=locked)
+                            quiet=not state["request"]["use_agent"], restore=locked, public_type=state.get("public_type"))
     if not locked:
         raise ValueError(BUSY)
     if state["count"] < MIN_CARD or not state["request"]["use_agent"]:
@@ -441,10 +584,22 @@ def run(args, now, out, err, env, stdin):
     home = Path(env.get("HOME") or str(Path.home())).absolute()
     agent = args.agent
     action = args.action
-    location = home / ".usagectl-persona" / (args.source if action == "share" else agent or "local")
+    location = home / ".usagectl-persona" / (args.source if action in ("share", "post", "publish", "copy-card") else agent or "local")
     try:
         if action == "share":
             return _share(location, stdin, out, err)
+        if action == "post":
+            return _post(location, args, out)
+        if action == "copy-card":
+            _public_result(location)
+            social.copy_png(location / "card.png")
+            out.write("Standard card PNG copied to the clipboard. Press Cmd+V in the post editor to attach it.\n")
+            return 0
+        if action == "publish":
+            _publish_card(location, args, out, err, stdin)
+            return 0
+        if action == "unpublish":
+            return _unpublish(home, args.publication_id, out)
         if bool(action) != bool(agent):
             raise ValueError("Use 'persona' for a terminal run or select --agent for the skill workflow.")
         folders = sessions.roots(home, env)
@@ -454,7 +609,8 @@ def run(args, now, out, err, env, stdin):
                 err.write("No logs read.\n")
                 return 1
             with _run_lock(location):
-                return _collect(location, home, env, now, None, out, err)
+                status = _collect(location, home, env, now, None, out, err)
+            return _terminal_followup(location, out, err, stdin) if status == 0 else status
         with _run_lock(location, allow_replay=action in ("begin", "finish")) as locked:
             return _agent_run(args, home, location, folders, env, now, out, err, stdin, locked)
     except (OSError, KeyError, TypeError, json.JSONDecodeError):
@@ -462,4 +618,7 @@ def run(args, now, out, err, env, stdin):
         return 1
     except ValueError as error:
         err.write(str(error) + "\n")
+        return 1
+    except subprocess.CalledProcessError:
+        err.write("Could not open the post editor or copy to the clipboard. Your saved card is unchanged.\n")
         return 1

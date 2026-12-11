@@ -106,7 +106,7 @@ class ExitCodeTest(unittest.TestCase):
 
 
 class NoNetworkTest(unittest.TestCase):
-    NET = re.compile(r"^\s*(?:import|from)\s+(?!urllib\.parse import urlsplit$)"
+    NET = re.compile(r"^\s*(?:import|from)\s+(?!urllib\.parse import (?:urlsplit|urlencode)$)"
                      r"(socket|urllib|http|ssl|requests|ftplib|smtplib|xmlrpc|asyncio)\b", re.M)
 
     # The `usagectl otel serve` receiver listens on loopback; it is the only
@@ -124,6 +124,12 @@ class NoNetworkTest(unittest.TestCase):
                         self.assertIsNone(self.CLIENT.search(text), name)
                         self.assertEqual(re.findall(r"^\s*(?:import|from)\s+(\S+)", text, re.M),
                                          ["sys", "threading", "http.server", ".otel"])
+                    elif name == "persona_publish.py":
+                        # The explicit publish/unpublish commands are the only
+                        # opt-in network client; normal reports never import it.
+                        self.assertEqual(re.findall(r"^\s*from (urllib\.\w+) import", text, re.M),
+                                         ["urllib.error", "urllib.request"])
+                        self.assertNotRegex(text, r"^\s*(?:import|from) (?:socket|http|requests|ssl)\b")
                     else:
                         self.assertIsNone(self.NET.search(text), name)
 

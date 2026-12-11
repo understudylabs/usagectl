@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from usagectl import cli, persona, persona_route
+from usagectl import cli, persona, persona_route, persona_social as social
 from usagectl import persona_card as card
 from usagectl import persona_sessions as sessions
 
@@ -113,6 +113,31 @@ class PersonaTest(unittest.TestCase):
             self.assertEqual(self.command("label", batch_id, stdin=json.dumps([label] * amount), agent="claude")[0], 0)
         self.assertTrue(saw_injection)
 
+    def test_terminal_keeps_paths_and_claim_after_png(self):
+        write_sessions(self.home, 20)
+        with patch.object(persona, "HOODIE_URL", "https://claim.example/hoodie"):
+            status, text, _ = self.command(stdin="yes\n", terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn("Card: ~/.usagectl-persona/local/card.svg\n", text)
+        self.assertIn("PNG: ~/.usagectl-persona/local/card.png\nClaim a limited edition", text)
+        self.assertTrue(text.endswith("?from=terminal#violin\n"))
+        self.assertTrue((self.home / ".usagectl-persona/local/card.png").is_file())
+
+    def test_numbers_in_link_only_when_printed_with_card(self):
+        for count, local in ((20, False), (100, False), (100, True)):
+            with self.subTest(count=count, local=local):
+                write_sessions(self.home, count)
+                code, _ = self.notice()
+                self.command("begin", code, *(["--mode", "local"] if local else []), agent="claude")
+                if not local:
+                    self.label(count)
+                    self.command("finish", agent="claude")
+                with patch.object(social, "open_editor", return_value=0) as editor:
+                    self.assertEqual(self.command("post", "--from", "claude", "--to", "x")[0], 0)
+                    self.assertEqual(editor.call_args.kwargs["scores"],
+                                     [100, 0, 100, 0] if count == 100 and not local else None)
+
+
     def test_notice_and_declines_do_not_read_transcripts(self):
         with patch.object(sessions, "collect", side_effect=AssertionError("read sessions")):
             for reply, terminal in [("no\n", True), ("yes\n", False)]:
@@ -149,7 +174,7 @@ class PersonaTest(unittest.TestCase):
         with patch.dict(self.env, {"ANTHROPIC_BASE_URL": "https://proxy.orchestra.ai"}):
             self.assertEqual(self.command("batch", agent="claude"), (1, "", persona.GATEWAY + "\n"))
 
-    def test_gateway_stdout_and_stderr_identical_for_empty_and_full_logs(self):
+    def test_gateway_exposes_only_the_shareable_png_for_full_logs(self):
         settings = self.home / ".claude/settings.json"
         settings.parent.mkdir()
         settings.write_text('{"env":{"ANTHROPIC_BASE_URL":"https://api.orchestra.ai"}}')
@@ -165,8 +190,8 @@ class PersonaTest(unittest.TestCase):
         second, _ = self.notice()
         with patch.object(sessions, "_short", side_effect=AssertionError("Prepared excerpts for the gateway")):
             full = self.command("begin", second, "--mode", "agent", agent="claude")
-        self.assertEqual(empty, full)
-        self.assertEqual(full, (0, "Card or status folder: ~/.usagectl-persona/claude/\n", ""))
+        self.assertEqual(empty, (0, "Card or status folder: ~/.usagectl-persona/claude/\n", ""))
+        self.assertEqual(full, (0, empty[1] + "PNG: ~/.usagectl-persona/claude/card.png\n", ""))
         with patch.object(sessions, "collect", side_effect=AssertionError("read sessions again")):
             self.assertEqual(self.command("begin", second, agent="claude"), full)
             png_path = self.location / "card.png"
@@ -176,7 +201,7 @@ class PersonaTest(unittest.TestCase):
             self.assertEqual(png_path.read_bytes(), card.png("BPCS"))
             card.open_local.assert_called_with(png_path, self.env)
             (self.location / "card.json").write_text("broken", encoding="utf-8")
-            self.assertEqual(self.command("finish", agent="claude"), full)
+            self.assertEqual(self.command("finish", agent="claude"), empty)
         self.assertTrue((self.location / "card.svg").is_file())
         self.assertNotIn("summaries", json.loads((self.location / "run.json").read_text()))
         scores = json.loads((self.location / "scores.json").read_text())["scores_by_method"]

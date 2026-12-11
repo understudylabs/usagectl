@@ -8,8 +8,100 @@ disable-model-invocation: true
 
 Run only on the person's request. Use `AGENT=claude` in Claude Code or
 `AGENT=codex` in Codex (substitute the word in each command). Do not inspect
-transcripts or agent settings yourself. Never open or read the card, JSON,
-status, or progress files. Never read local scores through another command.
+transcripts or agent settings yourself. Only the shareable `card.png` may be
+opened to display it in chat, as described below. Never open or read the private
+SVG, JSON, status, or progress files. Never read local scores through another command.
+
+## Displaying the result
+
+Whenever `begin` or `finish` prints a `PNG:` path, display that PNG inline in
+the conversation. Expand `~/` to the person's home folder for image tools.
+In Claude Code, use the **Read** tool on that PNG so the image is included in
+the transcript. In Codex, use **view_image** on that PNG. In the final reply,
+embed it as `![Your coding instrument](<absolute PNG path>)` so chat clients
+that render local Markdown images show the card beside your reply. Immediately
+under the image, repeat the exact `Claim a limited edition anti ai ai club hoodie:`
+line if the CLI prints one, keeping its URL, `from` value and instrument anchor.
+If none is printed, omit the line; never invent a URL. Do not open the claim
+link or prompt for an email. Publication and sharing require separate consent below. If the PNG
+cannot be displayed, say so and give its saved path and the claim line; do not
+claim it rendered. A folder-only result means no card is available to show.
+
+## Optional publication and sharing
+
+After displaying a card, ask: **Publish your card to the wall and get a link to share? [y/N]**
+Stop and wait. On yes, ask for a name (optional, Enter to skip) and a location
+(optional, Enter to skip). In chat, accept “skip” for either field. Never infer
+these from a profile, machine settings, sessions or another source. They are
+public text, each at most 40 characters; no URLs or markup.
+
+Preview the exact outgoing fields, substituting only the optional values the
+person supplied (omit their flags when skipped; quote shell arguments safely):
+
+```sh
+uvx usagectl@0.3.0 persona publish --from AGENT --name NAME --location LOCATION --preview
+```
+
+Show the complete preview and explain that it publishes those fields to the
+public wall. It sends no sessions, excerpts or image. Blank name is Anonymous.
+The site uses a temporary preview domain; published links may break when it
+changes. Ask **OK to publish exactly these fields?** Stop and wait for a new
+message. Only on yes, repeat that exact command with `--confirm` instead of
+`--preview`. The CLI prints the public link and the removal command. Show both.
+Keep the publication ID for sharing; never open its private deletion receipt,
+print its delete token, or send that token anywhere except through unpublish.
+The person can remove their most recent publication with
+`uvx usagectl@0.3.0 persona unpublish`, or use the printed command for a specific ID.
+On no, or if publication fails/offline, keep the saved PNG and the fallback /c
+link. Do not retry an uncertain publish automatically.
+
+Then ask: **Share your card on X or LinkedIn? [x/l/skip]** Stop and wait.
+On skip, stop the sharing flow. On x or l, explain that this opens an editor;
+they click Post themselves. The link contains only the instrument, type,
+source and, only if printed with this card, four scores. A published page also
+contains the name and location they approved. Ask exactly:
+**This shares only what's on your card. OK?** Stop and wait.
+Only on yes, run the chosen command (`AGENT` is still claude or codex):
+
+```sh
+uvx usagectl@0.3.0 persona post --from AGENT --to x
+uvx usagectl@0.3.0 persona post --from AGENT --to linkedin
+```
+
+If publication succeeded, add `--published PUBLICATION_ID` to use its /p link.
+Otherwise the command uses the /c fallback. Repeat only the `Share link:` URL
+printed by the CLI; never guess its source or query fields. The CLI opens the
+default browser through the OS and never clicks Post.
+
+**Make the card visible in the editor before saying it is ready.** An X intent
+can contain the correct URL without showing its image. On macOS the X command
+therefore copies the standard instrument PNG to the clipboard too. With an
+available browser tool, focus the chosen editor's post-text field and press
+Cmd+V, then wait until its image thumbnail appears. Attach only the standard
+card PNG; never the private SVG, scores file or a screenshot of personal data.
+If no browser tool is available, tell the person to press Cmd+V there and wait
+for confirmation. Do not claim the card is visible without observing it.
+
+LinkedIn cannot prefill text. Its command copies the printed post text to the
+clipboard. If the share URL lands on the feed, open “Start a post”. Paste the
+text and add the exact printed share link if it is missing; wait for a card
+preview. Inspect only this editor. If the preview does not appear, run:
+
+```sh
+uvx usagectl@0.3.0 persona copy-card --from AGENT
+```
+
+Paste that standard PNG into the same editor with Cmd+V and wait for its
+thumbnail. With no browser tool, guide the person through those steps and wait
+for confirmation. They review the editor and click Post themselves. Never
+click Post, Sign in, Send or any equivalent publishing control.
+
+If offline or the person declines a share link, offer the PNG clipboard option
+and wait for yes. Add `--image-only` to the chosen post command. This copies
+the standard PNG and opens an editor without a link. Repeat the printed text;
+LinkedIn requires entering it manually because the clipboard holds the image.
+Paste the card as above and verify it is visible. Do not collect anything or
+upload traces. If opening fails, give the saved PNG path.
 
 In Codex, if this session already lets commands run outside a sandbox (full
 access), run the `uvx` commands normally, even if approvals are off. In a
@@ -45,8 +137,9 @@ is not consent to read sessions.
    ```
 
    If it returns a card or status folder, show that path and stop labeling.
-   The result opens locally when possible. It is private: do not open it or
-   infer what is there. Say they can review eligible on-device scores in their
+   If a `PNG:` path is printed, display the card and claim line as described
+   above, including the optional sharing question. Never inspect the folder or
+   its private files. Say they can review eligible on-device scores in their
    own terminal with `uvx usagectl@0.3.0 persona share --from AGENT`. Never run
    that command in the agent. If the command is still running, wait for it. If
    its output was lost, retry `begin` with the same code and options. If the
@@ -80,11 +173,12 @@ is not consent to read sessions.
 
    Wait if the command is still running. If its output was lost, run `finish`
    again to retrieve the saved result and restore a missing PNG. Show the instrument,
-   sides and card paths. Say that the PNG shows only the type and is the one to
+   sides and card paths. Display the PNG inline with the claim line as described
+   above. Say that the PNG shows only the type and is the one to
    share. The private SVG shows where their sessions fall on each scale.
    A provisional card has no reference percentages; don't estimate any. If four shareable numbers are
    printed, show them exactly as one line and say they come from the simpler
    on-device method. Then ask whether the person wants the line to share
    themselves. Wait for their answer. If yes, print only the four-number line.
-   Do not send, upload, or copy anything. If no, stop. When the CLI says the
+   Do not send or copy that score-review line anywhere. If no, stop. When the CLI says the
    numbers are too thin, do not offer to share them.

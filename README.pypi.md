@@ -21,7 +21,7 @@ uvx usagectl daily
 - 📡 **OpenTelemetry intake**: a local OTLP receiver for agents that send usage as telemetry (Mistral Vibe, or any GenAI-instrumented agent).
 - 🚦 **Status line**: Claude Code's status line tells you when the cache went cold and what the next message will cost.
 - 📄 **JSON and CSV**: every report as versioned JSON or CSV.
-- 🔒 **Offline and private**: no network, no telemetry, token counts only. Python 3.9 or newer, one dependency ([rich](https://github.com/Textualize/rich), for the tables).
+- 🔒 **Offline and private**: offline reports, no telemetry; optional Persona publication. Python 3.9 or newer, one dependency ([rich](https://github.com/Textualize/rich), for the tables).
 - 🎯 **Exact token counts**: token counts match what each agent logs, to the token, per day, week, month, harness and token class, checked on real and synthetic traces.
 
 ## Install
@@ -105,6 +105,21 @@ Known Orchestra gateway routes use on-device scoring;
 custom or unknown routes default to on-device unless you choose your agent.
 
 Share `card.png`: it shows only your instrument type and its four letters.
+The skill displays it in chat when the client supports inline images. You can
+optionally publish the card to the public wall, adding a name and location
+(each optional). Persona shows the exact fields and waits for your confirmation
+before sending them. Only the instrument, type, source, optional name/location
+and four on-device numbers, when printed with the card, can be published.
+It sends no sessions, excerpts or image. Remove a publication with
+`uvx usagectl persona unpublish`; the private deletion token stays on your device.
+
+Then you can open an X or LinkedIn post editor. Nothing posts automatically.
+On macOS, X also copies the standard instrument PNG: paste it with Cmd+V and
+check that the card is visible before posting. LinkedIn may need the same
+clipboard fallback. A declined or offline publication uses a /c fallback link.
+The preview domain is temporary; links shared now may break when it changes.
+A hoodie claim link appears only when its destination is configured. Persona
+never asks for an email address.
 Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
 With at least 100 typed sessions and evidence for all four axes, you may share
@@ -1047,9 +1062,11 @@ Grok models at OpenRouter's.
 
 ## Privacy
 
-- **No network, no telemetry.** It opens no connection; a test runs it with every networking
-  module blocked. The one exception you start yourself, `usagectl otel serve`, only listens,
-  on 127.0.0.1 by default, and keeps token counts only (see OpenTelemetry).
+- **Offline reports, no telemetry.** Reports run with networking modules blocked in tests.
+  `usagectl otel serve` only listens, on 127.0.0.1 by default, and keeps token counts only
+  (see OpenTelemetry). Persona publication is a separate opt-in: only
+  `persona publish` and `persona unpublish` contact the configured share site, after
+  confirmation. A social-sharing command opens your browser; you choose whether to post.
 - **Reports use token counts and metadata only.** The usage reports read usage numbers,
   model names, timestamps, directories and branches, not prompt, reply or tool text.
   Persona, and only Persona, reads the messages
