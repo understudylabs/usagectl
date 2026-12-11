@@ -222,10 +222,12 @@ def _show_result(location, response, out, env, *, quiet, restore=True, public_ty
     out.write(response)
     out.flush()
     svg_path, png_path = location / "card.svg", location / "card.png"
-    has_png = png_path.is_file()
-    if restore and not has_png and svg_path.is_file():
+    has_png = False
+    if restore and svg_path.is_file():
         try:
-            _write(png_path, card.png(_load(location / "card.json")["type"]))
+            code = public_type if public_type in card.TYPES else _load(location / "card.json")["type"]
+            # Regenerate atomically from the packaged asset before advertising or opening it.
+            _write(png_path, card.png(code))
             has_png = True
         except (OSError, ValueError, KeyError, TypeError):
             pass

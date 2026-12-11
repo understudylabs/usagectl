@@ -28,6 +28,9 @@ class StrengthTest(unittest.TestCase):
         for index, expected in enumerate((200 + 86 * 35 / 65, 114 + 86 * 20 / 55, None, 200 + 86 * 40 / 60)):
             row = svg.find(f"./{ns}g[@id='scale-{index + 1}']")
             self.assertEqual(row.find(f"{ns}line").get("x1"), "200")
+            caption = row.findall(f"{ns}text")[-1]
+            self.assertEqual(caption.get("font-size"), "10")
+            self.assertLess(float(caption.get("y")) + 2, float(row.find(f"{ns}line").get("y1")))
             dot = row.find(f"{ns}circle")
             if expected is None:
                 self.assertIsNone(dot)

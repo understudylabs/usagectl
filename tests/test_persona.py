@@ -326,11 +326,31 @@ class PersonaTest(unittest.TestCase):
         with patch.object(card, "png", wraps=card.png) as copy, \
                 patch.object(sessions, "collect", side_effect=AssertionError("reread sessions")):
             self.assertEqual(self.command("finish", agent="claude"), first)
-            copy.assert_not_called()
+            copy.assert_called_once_with("EPFS")
+            copy.reset_mock()
             png_path.unlink()
             self.assertEqual(self.command("finish", agent="claude"), first)
             copy.assert_called_once_with("EPFS")
             self.assertEqual(png_path.read_bytes(), asset)
+
+    def test_inline_replay_replaces_untrusted_png_without_reading_it(self):
+        self.start(20)
+        self.label(20)
+        expected = self.command("finish", agent="claude")
+        saved = self.location / "card.png"
+        private = self.home / "private.png"
+        private.write_bytes(b"private image")
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink):
+                saved.unlink()
+                if symlink:
+                    saved.symlink_to(private)
+                else:
+                    saved.write_bytes(card.png("BPCM"))
+                self.assertEqual(self.command("finish", agent="claude"), expected)
+                self.assertFalse(saved.is_symlink())
+                self.assertEqual(saved.read_bytes(), card.png("EPFS"))
+                self.assertEqual(private.read_bytes(), b"private image")
 
     def test_reference_comparison_still_appears_in_text_not_the_svg(self):
         self.start(20)

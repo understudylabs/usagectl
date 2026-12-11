@@ -111,8 +111,8 @@ class ManifestTest(unittest.TestCase):
         seen = 0
         for path in files:
             text = read(path)
-            self.assertNotRegex(text, r"uvx usagectl(?!@)", path)
-            for version in re.findall(r"uvx usagectl@(\S+?)[\s`)]", text):
+            self.assertNotRegex(text, r"uvx(?: --offline)? usagectl(?!@)", path)
+            for version in re.findall(r"uvx(?: --offline)? usagectl@(\S+?)[\s`)]", text):
                 seen += 1
                 self.assertEqual(version, __version__, path)
         self.assertGreater(seen, 3)

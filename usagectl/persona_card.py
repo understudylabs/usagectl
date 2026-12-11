@@ -37,7 +37,7 @@ TYPES = {
 FAMILIES = {"BD": "Percussion", "BP": "Strings", "ED": "Brass", "EP": "Woodwinds"}
 SCALE_LABELS = tuple((axis[3], axis[1]) for axis in AXES)
 SCALE_LEFT, SCALE_RIGHT = 114, 286
-SCALE_TOP, SCALE_STEP = 485, 26
+SCALE_TOP, SCALE_STEP = 493, 26
 ART_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 ART_SHADOW = re.compile(r'<ellipse cx="200" cy="262"[^>]*/>')
 
@@ -159,9 +159,9 @@ def _scales(lines, scores, ink):
                     f'<text x="26" y="{row + 3:g}" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{left}</text>'
                     f'<text x="374" y="{row + 3:g}" text-anchor="end" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{right}</text>'
                     f'<path d="M{SCALE_LEFT} {row:g}H{SCALE_RIGHT}" stroke="{ink}" stroke-width="2"/>'
-                    f'<line x1="{limit:g}" x2="{limit:g}" y1="{row - 9:g}" y2="{row + 9:g}" '
+                    f'<line x1="{limit:g}" x2="{limit:g}" y1="{row - 4:g}" y2="{row + 4:g}" '
                     f'stroke="{ink}" stroke-width="2"/>{dot}'
-                    f'<text x="200" y="{row + 13:g}" text-anchor="middle" fill="{ink}" font-family="Arial, sans-serif" font-size="9">{html.escape(caption)}</text></g>')
+                    f'<text x="200" y="{row - 9:g}" text-anchor="middle" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{html.escape(caption)}</text></g>')
     return "".join(rows)
 
 

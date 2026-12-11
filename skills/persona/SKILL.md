@@ -15,7 +15,9 @@ SVG, JSON, status, or progress files. Use only the scores printed by the CLI; ne
 ## Displaying the result
 
 Whenever `begin` or `finish` prints a `PNG:` path, display that PNG inline in
-the conversation. Expand `~/` to the person's home folder for image tools.
+the conversation. Use only the PNG path printed by the latest completed command;
+the CLI regenerates it from the validated packaged standard card before advertising
+it. Never open a guessed path or a previously saved PNG on your own. Expand `~/` to the person's home folder for image tools.
 In Claude Code, use the **Read** tool on that PNG so the image is included in
 the transcript. In Codex, use **view_image** on that PNG. In the final reply,
 embed it as `![Your coding instrument](<absolute PNG path>)` so chat clients
@@ -78,10 +80,13 @@ default browser through the OS and never clicks Post.
 can contain the correct URL without showing its image. On macOS the X command
 therefore copies the standard instrument PNG to the clipboard too. With an
 available browser tool, focus the chosen editor's post-text field and press
-Cmd+V, then wait until its image thumbnail appears. Attach only the standard
+Cmd+V only if the CLI reported a successful PNG copy and the browser shares
+that clipboard, then wait until its image thumbnail appears. Otherwise give the
+printed standard asset path for manual attachment; never paste a stale clipboard. Attach only the standard
 card PNG; never the private SVG, scores file or a screenshot of personal data.
-If no browser tool is available, tell the person to press Cmd+V there and wait
-for confirmation. Do not claim the card is visible without observing it.
+If no browser tool is available and a copy succeeded, tell the person to press
+Cmd+V there and wait for confirmation. If no copy succeeded, give the printed
+asset path for manual attachment instead. Do not claim the card is visible without observing it.
 
 The LinkedIn command opens its composer with the post text and complete link
 prefilled. Verify that the composer actually opened: LinkedIn can leave a new
@@ -97,14 +102,18 @@ does not appear, run:
 uvx usagectl@0.4.0 persona copy-card --from AGENT
 ```
 
-Paste that standard PNG into the same editor with Cmd+V and wait for its
-thumbnail. With no browser tool, guide the person through those steps and wait
+Only when copy-card reports a successful copy and the browser shares that
+clipboard, paste the standard PNG into the same editor with Cmd+V and wait
+for its thumbnail. Otherwise use the printed asset path for manual attachment;
+never paste a stale clipboard. With no browser tool, guide the person through those steps and wait
 for confirmation. They review the editor and click Post themselves. Never
 click Post, Sign in, Send or any equivalent publishing control.
 
 If offline or the person declines a share link, offer the standard PNG clipboard
-option and wait for yes. Use `uvx usagectl@0.4.0 persona copy-card --from AGENT`,
-or give the local PNG path if no clipboard is available. Open no browser and
+option and wait for yes. Use `uvx --offline usagectl@0.4.0 persona copy-card --from AGENT`,
+or give the local PNG path already printed if the offline package is unavailable.
+Only suggest Cmd+V after a successful copy; otherwise give the printed standard
+asset path for manual attachment. Open no browser and
 make no network request in this offline path. Never read the saved PNG for
 clipboard copying yourself: the CLI uses only the packaged standard asset.
 
