@@ -5,22 +5,20 @@ from xml.etree import ElementTree
 from usagectl import persona_card as card
 
 
-class StrengthTest(unittest.TestCase):
-    def test_strengths_and_rounding_at_reference_cutoffs(self):
+class ScaleTest(unittest.TestCase):
+    def test_scores_show_session_shares_against_cutoffs(self):
         self.assertEqual(card.score_lines([70, 20, 30, 80]),
-                         ["Builder 67%", "Pair 60%", "Free spirit 57%", "Marathoner 78%"])
-        self.assertEqual(card.score_display(3, 6), "Sprinter 95%")
-        self.assertEqual(card.score_lines([0, 0, 0, 0]),
-                         ["Explorer 100%", "Pair 100%", "Free spirit 100%", "Sprinter 100%"])
-        self.assertEqual(card.score_lines([100] * 4),
-                         ["Builder 100%", "Delegator 100%", "Controller 100%", "Marathoner 100%"])
+                         ["70% of your sessions built (Builder from 55%) → Builder",
+                          "20% were a single message (Delegator from 25%) → Pair",
+                          "30% you stepped in (Controller from 35%) → Free spirit",
+                          "80% ran long (Marathoner from 55%) → Marathoner"])
 
-    def test_close_calls_and_missing_controller(self):
+    def test_exact_cutoffs_favor_the_right_and_missing_controller_has_no_share(self):
         self.assertEqual(card.score_lines([55, 25, 35, 55]),
-                         ["Builder 50% (close call)", "Delegator 50% (close call)",
-                          "Controller 50% (close call)", "Marathoner 50% (close call)"])
-        self.assertEqual(card.score_display(2, 40), "Controller 54% (close call)")
-        self.assertEqual(card.score_display(2, 41), "Controller 55%")
+                         ["55% of your sessions built (Builder from 55%) → Builder",
+                          "25% were a single message (Delegator from 25%) → Delegator",
+                          "35% you stepped in (Controller from 35%) → Controller",
+                          "55% ran long (Marathoner from 55%) → Marathoner"])
         self.assertEqual(card.score_lines([70, 20, None, 80])[2], "Controller: not enough to measure")
 
     def test_private_svg_centres_lines_and_maps_example_markers(self):

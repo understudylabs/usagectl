@@ -22,16 +22,19 @@ def walkthrough(html_path=None):
     fields = publisher.payload(code, "codex", scores, "Avery Example", "Sample City")
     fields["midturn"] = persona._midturn_percentage(rows)
     url = "https://instruments.example/dem01"
-    read_result = words.READ_RESULT.format(logs=60, typed=len(rows), seconds=2)
+    read_result = words.READ_RESULT.format(logs=60, seconds=2)
     progress = [words.STEP_COMPLETE.format(step=words.READ_STEP, result=read_result), *(
-        words.STEP_COMPLETE.format(step=step, result=report.axis_result(index, shares[index]))
+        words.STEP_COMPLETE.format(step=step, result=card.axis_result(index, scores[index]))
         for index, step in enumerate(words.AXIS_STEPS))]
-    lines = [words.WALKTHROUGH_INTRO, words.START, words.WALKTHROUGH_SCAN, *progress,
+    terminal_question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
+    lines = [words.WALKTHROUGH_INTRO, words.START, words.WALKTHROUGH_SCAN, *progress, words.WALKTHROUGH_ORCA,
              "", "```", report.plain(code, shares, 2).rstrip("\n"), "```", words.WALKTHROUGH_PNG,
-             "", *question(words.PUBLISH_QUESTION, words.PUBLISH_OPTIONS, words.PUBLISH_NOTE),
+             "", words.PUBLISH_INVITATION, words.WALKTHROUGH_TURN_END,
+             words.WALKTHROUGH_PERSON.format(answer="Yes"), *question(words.PUBLISH_QUESTION, words.PUBLISH_OPTIONS),
+             "", words.WALKTHROUGH_TERMINAL, *question(terminal_question, words.PUBLISH_OPTIONS, words.PUBLISH_NOTE),
              words.WALKTHROUGH_PERSON.format(answer=words.PUBLISH_OPTIONS[1]), words.PROFILE_QUESTION,
              words.WALKTHROUGH_PERSON.format(answer=f"{fields['name']}, {fields['location']}"),
-             words.WALKTHROUGH_PREVIEW, words.MIDTURN_NOTE, persona._preview_text(fields).rstrip("\n"),
+             words.WALKTHROUGH_PREVIEW, words.WALKTHROUGH_ORCA_PREVIEW, persona._preview_text(fields).rstrip("\n"),
              *question(words.CONFIRM_QUESTION, words.CONFIRM_OPTIONS),
              words.WALKTHROUGH_PERSON.format(answer=words.CONFIRM_OPTIONS[0]),
              words.WALKTHROUGH_LINK, words.PUBLISHED.format(url=url),

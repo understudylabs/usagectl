@@ -1,8 +1,12 @@
 """Render Persona results as plain text or a self-contained HTML page."""
 
+import json
+from hashlib import sha256
 from html import escape
+from importlib.resources import files
 from time import monotonic
 
+from . import __version__
 from . import persona_card as card
 from . import persona_copy as words
 from .persona_sessions import HISTORY_DAYS
@@ -54,10 +58,10 @@ class Progress:
         self.err.flush()
         self.width = 0
 
-    def finish(self, logs, typed):
+    def finish(self, logs):
         seconds = round(monotonic() - self.started)
         self.update(self.total, force=True)
-        self.complete(words.READ_STEP, words.READ_RESULT.format(logs=logs, typed=typed, seconds=seconds))
+        self.complete(words.READ_STEP, words.READ_RESULT.format(logs=logs, seconds=seconds))
         return seconds
 
     def axis(self, index, labels):
@@ -65,132 +69,21 @@ class Progress:
         if self.live:
             self._live(step, "")
         share = card.axis_share(index, labels)
-        self.complete(step, axis_result(index, share))
+        self.complete(step, card.axis_result(index, card.percentages([share])[0]))
         return share
 
 
-def axis_result(index, share):
-    count, total = share
-    if not total:
-        return words.NOT_MEASURABLE
-    score = card.percentages([share])[0]
-    first, second = card.SCALE_LABELS[index]
-    return words.AXIS_RESULT.format(counts=words.AXIS_PROGRESS[index].format(count=count, total=total),
-                                   side=second if score >= card.REFERENCE_LINES[index] else first)
-
-
-DRAWINGS = {
-    "BDCS": r"""        \    /
-         \  /
-     .----\/----.
-    (____________)
-    | \/\/\/\/\/ |
-    '------------'""",
-    "BDCM": r"""          ______________
-     ____/             /
-    /_________________/
-    | || ||| || ||| ||
-    | ||||||||||||||||
-    |_|____________|_|
-     |      /_\     |""",
-    "BDFS": r"""       ______    ____
-     .'      '. /    \
-    (__________|______)
-    |\  /\  /\ |\ /\ |
-     \ /  \/  / \   /
-      '------'   '---'""",
-    "BDFM": r"""      --o--           --o--
-        |  ,---.,---.   |
-     ,--|--\___/\___/---|-,
-     \____/  .----.   \___/
-       |    /      \    |
-       |   |   ()   |   |
-      /|\   \______/   /|\
-""".rstrip(),
-    "BPCS": r"""          _       /
-         o|o     /
-          |     /
-        ,_|_,  /
-        ) | ( /
-       / f|f \/
-       \__A__/
-          '""",
-    "BPCM": r"""          o|o
-           |
-           |       /
-        .--|--.   /
-        ) f|f (  /
-       /   #   \/
-       \_______/
-           |""",
-    "BPFS": r"""                 .oooooo
-          ______/------'
-     _/\_/ ======______
-    /   [=] [=]  ____/
-    \__ o  o  __/
-       '-----'""",
-    "BPFM": r"""                     .o.o.
-        _   ________/----o|
-     __/ \_/ ============o'
-    /   [=] [=] ___/
-    \         o/
-     '--------'""",
-    "EDCS": r"""                  _/
-     ____________/ |
-    '  __________  |
-       |        |\_|
-       |        |
-       '========'""",
-    "EDCM": r"""     __    .------.
-    /  \  / .----. \
-    |   \/ / | | |\ '--.
-    |   /\ \_'_'_.'/   '
-    \__/  \______./""",
-    "EDFS": r"""          _ _ _       /
-       __|_|_|_|_____/ |
-    --'   | | |        |
-       '-------------\_|
-         '------'""",
-    "EDFM": r"""     _________
-    (_________)
-      \     /    _
-       |   |  __/o\
-       |   | /     |
-       |   ||-|-|-||
-       \    \_____/
-        '--------'""",
-    "EPCS": r"""          ___
-       --'   \
-              |o
-              |o  _
-             /o  / )
-            |o  / /
-            \__/_/""",
-    "EPCM": r"""    _
-    \`-.__
-     `-.o `--.__
-        `-.o.o  `--.   /
-           `--.o.o  `./
-               `--.__/""",
-    "EPFS": r"""       __________________
-      /_________________/\
-     |[][][][][][][][][]| |
-     |__________________|/""",
-    "EPFM": r"""     ____________________________
-    |  ()   o o o  o o o   o o  |
-    '------|------------------|-'""",
-}
+DRAWINGS = {code: "\n".join(lines) for code, lines in json.loads(
+    (files("usagectl") / "data" / "persona-drawings.json").read_text(encoding="utf-8")
+).items()}
 
 
 def axes(shares):
-    for index, ((count, total), score, line, (left, right)) in enumerate(zip(
-            shares, card.percentages(shares), card.REFERENCE_LINES, card.SCALE_LABELS)):
-        counts = words.AXIS_COUNTS[index].format(count=count, total=total)
-        detail = (words.AXIS_NO_SAMPLE if score is None else words.AXIS_FIGURES).format(
-            counts=counts, percent=score, line=line)
+    for index, ((count, total), score, (left, right)) in enumerate(zip(shares, card.percentages(shares), card.SCALE_LABELS)):
+        detail = "" if score is None else words.AXIS_WITH_SAMPLE.format(
+            detail=card.share_detail(index, score), count=count, total=total, sample=words.AXIS_SAMPLES[index])
         position = None if score is None else card.scale_position(index, score)
-        strength = words.NOT_MEASURABLE if score is None else card.score_display(index, score)
-        yield left, right, position, strength, detail
+        yield left, right, position, card.axis_result(index, score), detail
 
 
 def summary(shares, seconds):
@@ -201,18 +94,20 @@ def summary(shares, seconds):
 def plain(code, shares, seconds):
     name, description = card.TYPES[code]
     title = words.TITLE.format(name=name, code=code, family=card.FAMILIES[code[:2]])
-    lines = [*("  " + line.rstrip() for line in DRAWINGS[code].splitlines()), "", f"  {title}",
-             f"  {description}", ""]
+    lines = [DRAWINGS[code], "", f"  {title}", f"  {description}", ""]
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
     end_width = max(len(right) for _, right in card.SCALE_LABELS)
-    for left, right, position, strength, detail in axes(shares):
+    for left, right, position, result, detail in axes(shares):
         bar = list("──────────┼──────────")
         if position is not None:
             bar[int(20 * position + .5)] = "●"
-        lines.extend((f"  {left:>{label_width}} {''.join(bar)} {right:<{end_width}}  {strength}",
-                      " " * (label_width + 3) + detail))
+        lines.append(f"  {left:>{label_width}} {''.join(bar)} {right:<{end_width}}  {result}")
+        if detail:
+            lines.append(" " * (label_width + 3) + detail)
     lines.extend(("", "  " + summary(shares, seconds)))
-    return "\n".join(lines) + "\n"
+    body = "\n".join(lines) + "\n"
+    digest = sha256(body.encode("utf-8")).hexdigest()[:6]
+    return body + words.REPORT_INTEGRITY.format(version=__version__, digest=digest) + "\n"
 
 
 def html(code, shares, seconds):
@@ -220,9 +115,9 @@ def html(code, shares, seconds):
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
     cards = []
-    for left, right, position, strength, detail in axes(shares):
+    for left, right, position, result, detail in axes(shares):
         dot = "" if position is None else f'<i style="left:{position * 100:g}%"></i>'
-        cards.append(f'<li><strong>{escape(strength)}</strong><div class="scale" aria-hidden="true">'
+        cards.append(f'<li><strong>{escape(result)}</strong><div class="scale" aria-hidden="true">'
                      f'<span>{escape(left)}</span><div class="track">{dot}</div><span>{escape(right)}</span>'
                      f'</div><small>{escape(detail)}</small></li>')
     return f'''<!doctype html>

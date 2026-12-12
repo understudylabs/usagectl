@@ -55,20 +55,25 @@ def validate_scores(scores):
     return scores
 
 
-def score_display(index, share):
-    if share is None:
-        return f"{AXES[index][1]}: {words.NOT_MEASURABLE}"
-    line = REFERENCE_LINES[index]
-    right = share >= line
-    distance, span = (share - line, 100 - line) if right else (line - share, line)
-    strength = 50 + (100 * distance + span) // (2 * span)
-    side = AXES[index][1 if right else 3]
-    return words.STRENGTH.format(side=side, strength=strength) + (words.CLOSE_CALL if strength < 55 else "")
+def axis_result(index, score):
+    if score is None:
+        return words.NOT_MEASURABLE
+    left, right = SCALE_LABELS[index]
+    return words.AXIS_RESULT.format(side=right if score >= REFERENCE_LINES[index] else left)
+
+
+def share_detail(index, score):
+    if score is None:
+        return words.NOT_MEASURABLE
+    return words.AXIS_FIGURES.format(share=words.AXIS_SHARES[index].format(percent=score),
+                                   right=SCALE_LABELS[index][1], line=REFERENCE_LINES[index])
 
 
 def score_lines(scores):
     validate_scores(scores)
-    return [score_display(index, share) for index, share in enumerate(scores)]
+    return [f"{SCALE_LABELS[index][1]}: {words.NOT_MEASURABLE}" if score is None else
+            words.SHARE_LINE.format(detail=share_detail(index, score), result=axis_result(index, score))
+            for index, score in enumerate(scores)]
 
 
 def artwork(shapes):
@@ -104,7 +109,7 @@ def _scales(scores, ink):
         dot = "" if score is None else (
             f'<circle cx="{_scale_x(index, score):g}" cy="{row:g}" r="4.5" fill="{ink}"/>')
         left, right = SCALE_LABELS[index]
-        caption = score_display(index, score) if score is not None or any(s is not None for s in scores) else ""
+        caption = share_detail(index, score) if any(s is not None for s in scores) else ""
         rule = caption if score is None and caption else words.SCALE_RULE.format(right=right, line=line)
         rows.append(f'<g id="scale-{index + 1}">'
                     f'<title>{html.escape(rule)}</title>'

@@ -24,6 +24,8 @@ UNPUBLISH_ID_HELP = "defaults to the most recent saved publication"
 START = "Okay, let's do it."
 PUBLISH_QUESTION = "Publish your card?"
 PUBLISH_NOTE = "Only the result is sent, never your sessions."
+PUBLISH_RESULT_QUESTION = "You're the {name} ({code}). " + PUBLISH_QUESTION
+PUBLISH_INVITATION = "Want to publish it? " + PUBLISH_NOTE
 PUBLISH_OPTIONS = ("Publish anonymously", "Publish with my name", "Don't publish")
 PROFILE_QUESTION = "What name should appear on your card? You can add a place, separated by a comma."
 CONFIRM_QUESTION = "Publish exactly this?"
@@ -63,28 +65,27 @@ NOTICE_CACHE = ("The private cache uses log file paths as keys and stores sessio
 CLEAR_CACHE = "To clear it, delete ~/.usagectl-persona/session-summaries.cache."
 READ_STEP = "Reading your sessions…"
 READING = "[{bar}] {done:,}/{total:,} log files · {seconds:d} s"
-READ_RESULT = "{logs:,} logs, {typed:,} you typed in ({seconds:d} s)"
+READ_RESULT = "{logs:,} logs ({seconds:d} s)"
 AXIS_STEPS = ("Explorer or Builder?", "Pair or Delegator?", "Free spirit or Controller?", "Sprinter or Marathoner?")
-AXIS_PROGRESS = ("{count} of {total} sessions changed code", "{count} of {total} were a single message",
-                 "{count} of {total} you stepped in", "{count} of {total} ran long")
-AXIS_RESULT = "{counts} → {side}"
+AXIS_RESULT = "→ {side}"
 STEP_PROGRESS = "{step:<34}{progress} {spinner}"
 STEP_COMPLETE = "{step:<34}{result}"
 TITLE = "The {name} · {code} · {family}"
 INSTRUMENT_NAME = "The {name}"
-AXIS_COUNTS = (
-    "{count} of {total} sessions with tool calls changed code",
-    "{count} of {total} sessions were a single message",
-    "{count} of {total} multi-message sessions where you stepped in",
-    "{count} of {total} sessions ran 10+ active minutes or 8+ messages",
+AXIS_SHARES = (
+    "{percent}% of your sessions built",
+    "{percent}% were a single message",
+    "{percent}% you stepped in",
+    "{percent}% ran long",
 )
-AXIS_FIGURES = "{counts} ({percent}%, line {line}%)"
-AXIS_NO_SAMPLE = "{counts} (line {line}%)"
+AXIS_SAMPLES = ("with tool calls", "sessions", "multi-message sessions", "sessions")
+AXIS_FIGURES = "{share} ({right} from {line}%)"
+AXIS_WITH_SAMPLE = "{detail} · {count}/{total} {sample}"
+SHARE_LINE = "{detail} {result}"
 NOT_MEASURABLE = "not enough to measure"
-STRENGTH = "{side} {strength}%"
-CLOSE_CALL = " (close call)"
 SESSION_SUMMARY = "{total} sessions you typed in, last {days} days, scored on this laptop{timing}."
 SCORE_TIME = " in {seconds} s"
+REPORT_INTEGRITY = "persona {version} · report {digest}"
 PNG_SAVED = "PNG: {path}"
 PNG_MISSING = "No PNG saved. The SVG is still available."
 PNG_SYMLINK = "The standard card asset must not be a symbolic link."
@@ -102,8 +103,9 @@ SCALE_RULE = "{right} from {line}% of sessions"
 NO_CONTROLLER_EVIDENCE = " No Controller or Free spirit evidence."
 
 PREVIEW_RECEIPT = "Preview receipt: {code}"
-MIDTURN_NOTE = ("Midturn is the share of multi-message sessions where you stepped in or typed during a response "
-                "(null if none); it helps set a future Controller cutoff and is never shown on the card.")
+MIDTURN_NOTE = ("Stepped in or typed while the agent worked: {percent}% of multi-message sessions "
+                "(stored to set a future line, never shown on your card).")
+MIDTURN_UNMEASURABLE = "Stepped in or typed while the agent worked: not enough to measure (no multi-message sessions)."
 PREVIEW_HEADER = "Exactly these card fields will be sent to {site}:"
 PUBLISH_DECLINED = "Nothing published. The fallback link and saved PNG are still available."
 PREVIEW_MISSING = "No saved publication preview. Preview the fields and ask for confirmation again."
@@ -177,6 +179,10 @@ WALKTHROUGH_PREVIEW = "[Example publication preview; nothing is sent]"
 WALKTHROUGH_LINK = "[Simulated publication]"
 WALKTHROUGH_EDITOR = "[Simulated {editor} editor; no browser is opened]"
 WALKTHROUGH_PNG = "[The chat shows the PNG card, or the HTML report if it can render HTML.]"
+WALKTHROUGH_ORCA = "[Orca or another chat that only shows final replies]"
+WALKTHROUGH_TURN_END = "[End of reply; the result is visible. No question dialog was opened.]"
+WALKTHROUGH_TERMINAL = "[In Claude Code or Codex terminals, the result is already visible above the dialog:]"
+WALKTHROUGH_ORCA_PREVIEW = "[In Orca, show this preview and its confirmation options together in a final reply.]"
 WALKTHROUGH_NOTICE = "[If you ask what Persona reads]"
 WALKTHROUGH_GALLERY = "All 16 instruments"
 

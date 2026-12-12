@@ -213,7 +213,11 @@ def _remove_command(identifier):
 
 
 def _preview_text(fields):
-    return words.PREVIEW_HEADER.format(site=social.SHARE_BASE) + "\n" + json.dumps(fields, ensure_ascii=False, indent=2) + "\n"
+    lines = [words.PREVIEW_HEADER.format(site=social.SHARE_BASE), json.dumps(fields, ensure_ascii=False, indent=2)]
+    if "midturn" in fields:
+        percent = fields["midturn"]
+        lines.append(words.MIDTURN_UNMEASURABLE if percent is None else words.MIDTURN_NOTE.format(percent=percent))
+    return "\n".join(lines) + "\n"
 
 
 def _publish_card(location, args, out, err, stdin):
@@ -234,8 +238,6 @@ def _publish_card(location, args, out, err, stdin):
             _save(preview_path, {"code": code, "digest": digest, "expires": time.time() + PREVIEW_SECONDS})
         out.write(words.PREVIEW_RECEIPT.format(code=code) + "\n")
     if not args.confirm:
-        if "midturn" in fields:
-            out.write(words.MIDTURN_NOTE + "\n")
         out.write(_preview_text(fields))
         out.flush()
     if args.preview:
@@ -340,7 +342,9 @@ def _post(location, args, out):
 
 
 def _terminal_followup(location, out, err, stdin):
-    choice = _choice(stdin, err, words.PUBLISH_QUESTION, words.PUBLISH_OPTIONS, note=words.PUBLISH_NOTE,
+    code, _, _ = _card_result(location)
+    question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
+    choice = _choice(stdin, err, question, words.PUBLISH_OPTIONS, note=words.PUBLISH_NOTE,
                      aliases={"anonymous": 0})
     if choice not in (0, 1):
         return 0
@@ -396,7 +400,7 @@ def _collect(location, home, env, now, out, err):
     try:
         rows, stats = sessions.collect(home, env, now, cache_path=location.parent / "session-summaries.cache", err=err,
                                        progress=progress)
-        seconds = progress.finish(stats.get("files_seen", 0), len(rows))
+        seconds = progress.finish(stats.get("files_seen", 0))
         labels = [sessions.local_label(row) for row in rows]
         shares = [progress.axis(index, labels) for index in range(len(card.AXES))] if len(rows) >= MIN_CARD else None
     finally:

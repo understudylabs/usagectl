@@ -1,12 +1,33 @@
 import re
 import socket
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
 from scripts import persona_walkthrough
-from usagectl import cli, persona, persona_card as card, persona_copy as words, persona_report as report
+from usagectl import __version__, cli, persona, persona_card as card, persona_copy as words, persona_report as report
 from usagectl import persona_sessions as sessions, persona_social as social
+
+
+DRAWING_SNAPSHOTS = {
+    "BDCS": (8, "20d7f70609271a81"),
+    "BDCM": (8, "4e850062d6eb3eb6"),
+    "BDFS": (6, "920c3113aef7e205"),
+    "BDFM": (8, "713f90e0544dc844"),
+    "BPCS": (7, "e8574cfbde33cf08"),
+    "BPCM": (9, "908841f61552f1d4"),
+    "BPFS": (6, "a74821f1b8ed2bca"),
+    "BPFM": (7, "134268af2194f435"),
+    "EDCS": (7, "f25a70117b81e689"),
+    "EDCM": (6, "cab58886c809cc7e"),
+    "EDFS": (5, "390dc7febb5c03ba"),
+    "EDFM": (8, "41d0299c0eee11f9"),
+    "EPCS": (7, "c338bb99ba64545d"),
+    "EPCM": (8, "3d836ae13d0b7ad0"),
+    "EPFS": (4, "c1801b43c0601572"),
+    "EPFM": (4, "c716d037ba08be6e"),
+}
 
 
 class PersonaReportTest(unittest.TestCase):
@@ -24,19 +45,50 @@ class PersonaReportTest(unittest.TestCase):
             self.assertEqual(bar[dot], "●")
             if dot != 10:
                 self.assertEqual(bar[10], "┼")
-            self.assertTrue(bar_line.endswith(card.score_display(index, scores[index])))
-            self.assertIn(f"({scores[index]}%, line {card.REFERENCE_LINES[index]}%)", detail)
-        self.assertIn("Builder 50% (close call)", lines[start])
-        self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", lines[-1])
+            self.assertTrue(bar_line.endswith(card.axis_result(index, scores[index])))
+            right = card.SCALE_LABELS[index][1]
+            self.assertTrue(detail.lstrip().startswith(f"{scores[index]}%"))
+            self.assertIn(f"({right} from {card.REFERENCE_LINES[index]}%)", detail)
+        self.assertTrue(lines[start].endswith("→ Builder"))
+        self.assertEqual(lines[start + 1].strip(), "55% of your sessions built (Builder from 55%) · 22/40 with tool calls")
+        self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", lines[-2])
 
-    def test_all_instruments_have_a_small_distinct_ascii_drawing(self):
+    def test_drawings_match_their_exact_snapshots_and_print_verbatim(self):
         self.assertEqual(set(report.DRAWINGS), set(card.TYPES))
-        self.assertEqual(len(set(report.DRAWINGS.values())), len(card.TYPES))
-        for drawing in report.DRAWINGS.values():
-            self.assertTrue(drawing.isascii())
-            lines = drawing.splitlines()
-            self.assertLessEqual(len(lines), 9)
-            self.assertLessEqual(max(map(len, lines)), 34)
+        self.assertEqual(set(DRAWING_SNAPSHOTS), set(card.TYPES))
+        for code, drawing in report.DRAWINGS.items():
+            with self.subTest(code=code):
+                height, digest = DRAWING_SNAPSHOTS[code]
+                lines = drawing.split("\n")
+                self.assertEqual(len(lines), height)
+                self.assertLessEqual(height, 9)
+                self.assertEqual(sha256(drawing.encode("utf-8")).hexdigest()[:16], digest)
+                for line in lines:
+                    self.assertRegex(line, r"^[a-zA-Z0-9 _=|/()\[\]<>.,:;*#+─┼●-]{1,34}\Z")
+                    self.assertEqual(line, line.rstrip())
+                self.assertTrue(report.plain(code, [[9, 20], [5, 20], [3, 15], [13, 20]], 2).startswith(drawing + "\n\n"))
+
+    def test_report_is_byte_identical_and_its_checksum_covers_the_body(self):
+        shares = [[9, 20], [5, 20], [3, 15], [13, 20]]
+        output = report.plain("EDFM", shares, 3).encode("utf-8")
+        self.assertEqual(output, report.plain("EDFM", shares, 3).encode("utf-8"))
+        body, integrity, final = output.rsplit(b"\n", 2)
+        self.assertEqual(final, b"")
+        digest = sha256(body + b"\n").hexdigest()[:6]
+        self.assertEqual(integrity.decode("utf-8"), f"persona {__version__} · report {digest}")
+        other_report = report.plain("EDFM", shares, 4).encode("utf-8")
+        self.assertNotEqual(integrity, other_report.rsplit(b"\n", 2)[1])
+
+    def test_unmeasured_controller_has_no_percentage_or_dot(self):
+        shares = [[9, 20], [20, 20], [0, 0], [13, 20]]
+        output = report.plain("EDFM", shares, 3)
+        controller = next(line for line in output.splitlines() if "Controller" in line)
+        self.assertTrue(controller.endswith("not enough to measure"))
+        self.assertIn("──────────┼──────────", controller)
+        self.assertNotIn("%", controller)
+        html = report.html("EDFM", shares, 3)
+        self.assertEqual(html.count('<i style="left:'), 3)
+        self.assertIn("not enough to measure", html)
 
     def test_walkthrough_uses_only_made_up_sessions_and_previews_both_editors(self):
         with patch.object(socket, "socket", side_effect=AssertionError("network")), patch.object(
@@ -51,6 +103,12 @@ class PersonaReportTest(unittest.TestCase):
                 self.assertIn("- " + option, output)
         for drawing in report.DRAWINGS.values():
             self.assertIn(drawing, output)
+        before, after = output.split(words.WALKTHROUGH_TURN_END, 1)
+        self.assertTrue(before.rstrip().endswith(words.PUBLISH_INVITATION))
+        self.assertIn(f"persona {__version__} · report ", before)
+        self.assertNotIn(words.PUBLISH_QUESTION, before)
+        self.assertIn(words.PUBLISH_QUESTION, after)
+        self.assertIn("You're the Flute (EPFM). Publish your card?", after)
         share_texts = [line for line in output.splitlines() if line.startswith("I'm the ")]
         self.assertEqual(share_texts, [social.post_text("EPFM") + " via @orchestradotai #whatinstrumentareyou",
                                        social.post_text("EPFM") + " #whatinstrumentareyou"])
@@ -70,7 +128,10 @@ class PersonaReportTest(unittest.TestCase):
         self.assertNotIn("walkthrough", skill)
         self.assertNotIn("persona begin", skill)
         emphasized = re.findall(r"\*\*([^*]+)\*\*", skill)
-        for text in (words.START, words.PUBLISH_NOTE, words.PUBLISH_QUESTION, words.PROFILE_QUESTION,
+        for text in (words.START, words.PUBLISH_NOTE, words.PUBLISH_QUESTION, words.PUBLISH_INVITATION,
+                     words.PUBLISH_RESULT_QUESTION, words.PROFILE_QUESTION,
                      words.CONFIRM_QUESTION, words.POST_QUESTION, words.LINKEDIN_TAG_NOTE,
                      *words.PUBLISH_OPTIONS, *words.CONFIRM_OPTIONS, *words.POST_OPTIONS):
             self.assertIn(text, emphasized)
+        self.assertIn("Do not call a question tool in that turn.", skill)
+        self.assertIn("character for character", skill)

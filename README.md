@@ -160,9 +160,9 @@ card, `uvx usagectl persona post --to x` uses a fallback link.
 Persona never asks for an email address.
 Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
-Every card prints one line per axis. The same on-device shares determine the
-type and the displayed strengths. A strength below 55% is a close call. With
-no multi-message sessions, Controller is “not enough to measure”: it has no
+The report shows the share of sessions on each scale, the cutoff, and the side
+that determines the type. With no multi-message sessions, Controller is
+“not enough to measure”: it has no
 percentage or marker and publishes as null. Published shares are rounded to
 whole percentages in Builder, Delegator, Controller, Marathoner order. You can
 review the scores with `uvx usagectl persona share`.
@@ -861,7 +861,7 @@ name the rows that changed most since last week.
 
 ## FAQ
 
-### What does a Persona strength mean?
+### What do the Persona scales show?
 
 The raw Builder share is the percentage of typed sessions with recorded tool
 calls that led to code, interface, infrastructure or data changes or commits.
@@ -875,13 +875,11 @@ Persona rounds each raw share to the nearest whole percent and compares it with
 its cutoff. Cutoffs are median shares from the reference group, rounded to the
 nearest multiple of five, and are revised as the group grows. The same
 comparison determines the letter and the displayed side.
-Each scale puts the cutoff in the middle. On the right, strength is
-`50 + 50 × (share − cutoff) / (100 − cutoff)`; on the left it is
-`50 + 50 × (cutoff − share) / cutoff`, rounded to a whole number. Below 55%
-strength the label adds “close call”. Exactly on the cutoff is 50% on the right.
-Strength is not a percentile or a raw share. The saved result keeps the session
-counts and cutoffs used. The public card uses the raw shares, with an unmeasurable
-Controller as null. Start a fresh run after a scoring method change.
+The midpoint marks the cutoff, and the dot marks your share. The left half
+spans 0% to the cutoff; the right half spans the cutoff to 100%. A share exactly
+at the cutoff counts toward the right-hand side. The saved result keeps the
+session counts and cutoffs used. The public card uses the same shares, with an
+unmeasurable Controller as null. Start a fresh run after a scoring method change.
 
 
 <details>

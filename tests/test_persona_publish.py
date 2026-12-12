@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from tests.test_persona import NOW, Terminal, write_sessions
-from usagectl import __version__, cli, persona, persona_publish as publisher, persona_social as social
+from usagectl import __version__, cli, persona, persona_copy as words, persona_publish as publisher, persona_social as social
 
 
 class PublishTest(unittest.TestCase):
@@ -65,11 +65,14 @@ class PublishTest(unittest.TestCase):
         with patch.object(socket, "socket", side_effect=AssertionError("network")):
             status, preview, error = self.command("persona", "publish", "--name", "QA", "--preview")
             self.assertEqual((status, error), (0, ""))
-            self.assertEqual(json.loads(preview[preview.index("{"):]),
+            fields, consumed = json.JSONDecoder().raw_decode(preview, preview.index("{"))
+            self.assertEqual(fields,
                              {"instrument": "violin", "type": "BPCS", "from": "terminal",
                               "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "name": "QA", "midturn": 100})
             self.assertIn("sent to https://instruments.orchestra.ai:", preview)
-            self.assertIn("it helps set a future Controller cutoff and is never shown on the card", preview)
+            self.assertEqual(preview[consumed:].strip(),
+                             "Stepped in or typed while the agent worked: 100% of multi-message sessions "
+                             "(stored to set a future line, never shown on your card).")
             self.assertNotIn("delete_token", preview)
             self.assertNotIn("request_id", preview)
             result = self.command("persona", "publish", stdin="yes\n")
@@ -360,9 +363,10 @@ class PublishTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publisher.unpublish({"id": identifier})
 
-    def test_twenty_session_payload_contains_raw_shares_not_strengths(self):
+    def test_twenty_session_payload_contains_raw_shares(self):
         _, preview, _ = self.command("persona", "publish", "--preview")
-        self.assertEqual(json.loads(preview[preview.index("{"):])["scores"], [100, 0, 100, 0])
+        fields, _ = json.JSONDecoder().raw_decode(preview, preview.index("{"))
+        self.assertEqual(fields["scores"], [100, 0, 100, 0])
         self.assertEqual(publisher.payload("BPCM", "local", [70, 20, None, 80])["scores"], [70, 20, None, 80])
 
     def test_midturn_preview_counts_each_multi_message_session_once(self):
@@ -378,9 +382,11 @@ class PublishTest(unittest.TestCase):
                 self.assertEqual(self.command("persona", stdin="yes\n", terminal=True)[0], 0)
                 status, preview, error = self.command("persona", "publish", "--preview")
                 self.assertEqual((status, error), (0, ""))
-                fields = json.loads(preview[preview.index("{"):])
+                fields, consumed = json.JSONDecoder().raw_decode(preview, preview.index("{"))
                 self.assertEqual(fields["midturn"], expected)
                 self.assertEqual(fields["scores"][2], controller)
+                note = words.MIDTURN_UNMEASURABLE if expected is None else words.MIDTURN_NOTE.format(percent=expected)
+                self.assertEqual(preview[consumed:].strip(), note)
 
     def test_saved_card_without_calibration_can_still_be_previewed(self):
         path = self.home / ".usagectl-persona/local/card.json"
@@ -390,6 +396,7 @@ class PublishTest(unittest.TestCase):
         status, preview, error = self.command("persona", "publish", "--preview")
         self.assertEqual((status, error), (0, ""))
         self.assertNotIn("midturn", json.loads(preview[preview.index("{"):]))
+        self.assertNotIn("Stepped in or typed while the agent worked:", preview)
 
     @patch.object(publisher, "build_opener")
     def test_rate_limit_explains_retry_after_without_echoing_server_text(self, opener):

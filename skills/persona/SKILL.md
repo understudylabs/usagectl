@@ -26,9 +26,15 @@ uvx usagectl@0.7.0 persona --agent AGENT notice
 ## Show the result
 
 Show the completed progress lines. If there is no result, show the explanation
-and stop. In a chat that supports HTML reports, show the local HTML report.
+and stop. Show the report exactly as the CLI printed it, inside a code block,
+character for character, including the final `persona … · report …` line.
+Keep the `PNG:` path outside the code block. Never redraw, realign, translate,
+or summarise the report. The percentages are shares of sessions, with the
+cutoff in parentheses. Also show the HTML report or PNG card when the host can
+display it.
+
 In Orca, check `ORCA_CHAT_SCRATCH_DIR` without printing its value. When set,
-run the following (with `AGENT` substituted):
+run the following (with `AGENT` substituted) to prepare the HTML report:
 
 ```sh
 temp=$(mktemp "$ORCA_CHAT_SCRATCH_DIR/persona-XXXXXXXXXX") &&
@@ -45,11 +51,24 @@ bare file name (not a path):
 For another host with a local HTML viewer, run `uvx usagectl@0.7.0 persona --agent AGENT report --html PATH`
 with a fresh path for that viewer. Do not upload the HTML to a website.
 
-If the chat cannot show HTML or the export fails, show the full plain-text
-report in a code block, excluding the `PNG:` line. Then show the PNG from the
-printed path as an inline image, or give that path if inline images are not
-supported. Only open this PNG to display it. Do not substitute an instrument
-or make up scores.
+If the chat cannot show HTML or the export fails, show the PNG from the printed
+path as an inline image, or give that path if inline images are not supported.
+Only open this PNG to display it. Do not substitute an instrument or make up scores.
+
+Never ask for a publishing choice before the person has seen the result.
+
+- **Orca and other chats that only show the final reply:** Put the progress,
+  exact report, and card or HTML visual in your final reply. End it with
+  **Want to publish it? Only the result is sent, never your sessions.**
+  End the turn there. Do not call a question tool in that turn. On the person's
+  next message, if they just say yes, ask **Publish your card?** with the
+  choices below. If they already said anonymous, gave a name, or said no, skip
+  that question and follow their choice.
+- **Claude Code and Codex terminals where the result stays visible above a dialog:**
+  Show the full result first, then ask **You're the {name} ({code}). Publish your card?**
+  with the choices below. Replace `{name}` and `{code}` with the actual
+  instrument and type. In the dialog include **Only the result is sent, never your sessions.**
+  If unsure whether the result will stay visible, use the final-reply flow.
 
 ## Publish and share
 
@@ -58,10 +77,9 @@ in Claude Code or the user-input request tool in Codex. If no question tool is
 available, ask the same questions and list the same options in plain text.
 Wait for the person's choice at each step.
 
-Ask exactly: **Publish your card?** Include: **Only the result is sent, never your sessions.**
 Offer **Publish anonymously**, **Publish with my name**, and **Don't publish**.
 On **Don't publish**, stop. On **Publish anonymously**, omit the optional fields.
-On **Publish with my name**, ask in the next message:
+On **Publish with my name**, if they have not yet given a name, ask in the next message:
 **What name should appear on your card? You can add a place, separated by a comma.**
 Use only the name and optional place they gave, as literal argument values.
 Do not guess them or use the machine's name, account, or location.
@@ -71,10 +89,13 @@ uvx usagectl@0.7.0 persona publish --from AGENT --preview
 uvx usagectl@0.7.0 persona publish --from AGENT --name=NAME --location=PLACE --preview
 ```
 
-Show the exact outgoing fields and the printed explanation of `midturn`.
+Show the exact outgoing fields and the plain-language explanation under them.
 Keep the `Preview receipt:` for the CLI; do not present it as a card field.
 Ask exactly: **Publish exactly this?** Offer **Publish** and **Cancel**.
-Only on **Publish**, repeat the same command with `--confirm RECEIPT` in place of `--preview`,
+In a final-reply-only chat, put the preview and the question with its options
+in the final reply as plain text so the preview is visible before they answer.
+Only on **Publish** or an explicit yes to those fields, repeat the same
+command with `--confirm RECEIPT` in place of `--preview`,
 using the actual receipt. If fields change or the receipt expires, preview
 again and ask again. For a rate limit, retry only when the person asks, with
 the same receipt and fields while it is still valid. If the CLI cannot confirm
@@ -83,6 +104,8 @@ Never open private publication receipts or read or send their deletion tokens.
 
 Show the `Published card:` link and the removal command. Then ask exactly:
 **Post it?** Offer **Post on X**, **Post on LinkedIn**, and **Skip**.
+In a final-reply-only chat, put the link and options in the final reply so the
+person can see the link before choosing.
 Open the chosen editor directly with the actual publication ID. On **Skip**,
 stop. Do not ask for a second confirmation or click Post.
 

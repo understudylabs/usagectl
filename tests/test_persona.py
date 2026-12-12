@@ -175,11 +175,11 @@ class PersonaTest(unittest.TestCase):
             self.assertIn("PNG:", output)
             self.assertNotIn("\r", err)
             lines = err.splitlines()
-            expected = [(words.READ_STEP, r"20 logs, 20 you typed in \(\d+ s\)"),
-                        (words.AXIS_STEPS[0], "20 of 20 sessions changed code → Builder"),
-                        (words.AXIS_STEPS[1], "0 of 20 were a single message → Pair"),
-                        (words.AXIS_STEPS[2], "20 of 20 you stepped in → Controller"),
-                        (words.AXIS_STEPS[3], "0 of 20 ran long → Sprinter")]
+            expected = [(words.READ_STEP, r"20 logs \(\d+ s\)"),
+                        (words.AXIS_STEPS[0], "→ Builder"),
+                        (words.AXIS_STEPS[1], "→ Pair"),
+                        (words.AXIS_STEPS[2], "→ Controller"),
+                        (words.AXIS_STEPS[3], "→ Sprinter")]
             self.assertEqual(len(lines), len(expected))
             for line, (step, detail) in zip(lines, expected):
                 self.assertRegex(line, re.escape(f"{step:<34}") + detail + "$")
@@ -225,9 +225,11 @@ class PersonaTest(unittest.TestCase):
                 saved_result = json.loads(saved.read_text())
                 self.assertIsInstance(saved_result.pop("seconds"), int)
                 results.append(saved_result)
-                outputs.append(re.sub(r"in \d+ s\.", "in N s.", out.split("\nPNG:")[0]))
+                report_body, _ = out.split("\npersona ", 1)
+                outputs.append(re.sub(r"in \d+ s\.", "in N s.", report_body))
         self.assertEqual(outputs, [outputs[0]] * 3)
-        for text in ("The Violin · BPCS · Strings", "Builder 100%", "Pair 100%", "Controller 100%", "Sprinter 100%"):
+        for text in ("The Violin · BPCS · Strings", "100% of your sessions built", "0% were a single message",
+                     "100% you stepped in", "0% ran long"):
             self.assertIn(text, outputs[0])
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
@@ -253,7 +255,7 @@ class PersonaTest(unittest.TestCase):
             self.assertEqual(self.command("report", "--html", str(path), agent="claude"), (0, f"HTML: {path}\n", ""))
         page = path.read_text(encoding="utf-8")
         self.assertIn("<h1>The Violin</h1>", page)
-        self.assertIn("20 of 20 sessions with tool calls changed code (100%, line 55%)", page)
+        self.assertIn("100% of your sessions built (Builder from 55%) · 20/20 with tool calls", page)
         self.assertIn("<figure><svg", page)
         self.assertEqual(page.count('class="track"'), 4)
         self.assertIn("default-src 'none'", page)
@@ -275,7 +277,7 @@ class PersonaTest(unittest.TestCase):
             status, output, err = self.command(stdin="Publish with my name\nAvery Example\nPublish\nPost on LinkedIn\n",
                                                terminal=True)
         self.assertEqual(status, 0)
-        for sentence in (words.PUBLISH_QUESTION, words.PUBLISH_NOTE, words.PROFILE_QUESTION,
+        for sentence in ("You're the Violin (BPCS). Publish your card?", words.PUBLISH_NOTE, words.PROFILE_QUESTION,
                          words.CONFIRM_QUESTION, words.POST_QUESTION):
             self.assertEqual(err.count(sentence), 1)
         for option in (*words.PUBLISH_OPTIONS, *words.CONFIRM_OPTIONS, *words.POST_OPTIONS):
@@ -1308,7 +1310,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual({row["id"]: sessions.local_label(row)[2] for row in rows}, {"answer": "F", "refusal": "C"})
 
-    def test_svg_dots_and_strengths_match_the_type_at_each_boundary(self):
+    def test_svg_dots_and_shares_match_the_type_at_each_boundary(self):
         for index, (axis, line) in enumerate(zip(card.AXES, card.REFERENCE_LINES)):
             for score in (0, line - 1, line, line + 1, 100):
                 with self.subTest(index=index, score=score):
@@ -1323,7 +1325,9 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                     self.assertAlmostEqual(dot, expected, places=3)
                     favored = score >= line
                     self.assertEqual(code[index], axis[0] if favored else axis[2])
-                    self.assertTrue(card.score_display(index, score).startswith(axis[1] if favored else axis[3]))
+                    caption = row.findall(f"{SVG_NS}text")[-1].text
+                    self.assertTrue(caption.startswith(f"{score}%"))
+                    self.assertTrue(caption.endswith(f"({axis[1]} from {line}%)"))
 
     def test_rounded_session_share_at_a_limit_matches_the_inclusive_side(self):
         for index, limit in enumerate(card.REFERENCE_LINES):
