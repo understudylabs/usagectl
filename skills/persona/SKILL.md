@@ -29,10 +29,10 @@ Show the completed progress lines. If there is no result, show the explanation
 and stop. Show the report exactly as the CLI printed it, inside a code block,
 character for character, including the final `persona … · report …` line.
 Keep the `PNG:` path outside the code block. Never redraw, realign, translate,
-or summarise the report. The dot is the person's share on a linear 0% to 100%
-scale; the mark is the reference line, not the midpoint. The verdict compares
-the share to that line, not to 50% of the person's sessions. Also show the HTML
-report or PNG card when the host can display it.
+or summarise the report. On the current scales the centre is the cutoff. The
+dot compares the person's share with a fixed reference distribution. Show only
+the real session shares printed by the report, never a numeric percentile.
+Also show the HTML report or PNG card when the host can display it.
 
 In Orca, check `ORCA_CHAT_SCRATCH_DIR` without printing its value. When set,
 run the following (with `AGENT` substituted) to prepare the HTML report:

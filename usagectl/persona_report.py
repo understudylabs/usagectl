@@ -83,7 +83,7 @@ def axes(shares, limits, method):
     for index, (counts, score, (left, right), limit) in enumerate(zip(
             shares, card.percentages(shares), card.SCALE_LABELS, limits)):
         detail = card.share_detail(index, score, limit, method, counts=counts)
-        yield left, right, score, limit, card.axis_verdict(index, score, limit, method), detail
+        yield left, right, card.axis_position(index, score, method), limit, card.axis_verdict(index, score, limit, method), detail
 
 
 def summary(shares, seconds):
@@ -100,21 +100,22 @@ def plain(code, shares, seconds, *, method=None, limits=None):
     name, description = card.TYPES[code]
     title = words.TITLE.format(name=name, code=code, family=card.FAMILIES[code[:2]])
     lines = [DRAWINGS[code], "", *_wrapped(title, 2), *_wrapped(description, 2)]
-    if limits is None:
-        limits = card.reference_lines(method)
+    limits = card.reference_lines(method, limits)
+    population = method in card.POPULATIONS
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
-    for left, right, score, limit, verdict, detail in axes(shares, limits, method):
+    for left, right, position, limit, verdict, detail in axes(shares, limits, method):
         lines.extend(("", *_wrapped(verdict, 2)))
         for sentence in detail:
             lines.extend(_wrapped(sentence, 4))
         bar = list("─" * 21)
-        tick = (limit + 2) // 5
-        dot = None if score is None else (score + 2) // 5
-        bar[tick] = "┼"
+        tick = None if population else (limit + 2) // 5
+        dot = None if position is None else int((position + 2.5) / 5)
+        if tick is not None:
+            bar[tick] = "┼"
         if dot is not None:
             bar[dot] = "●"
         lines.append(f"  {left:>{label_width}} {''.join(bar)} {right}")
-        if dot == tick:
+        if tick is not None and dot == tick:
             lines.append(" " * (label_width + 3 + tick) + "┼")
     lines.append("")
     lines.extend(_wrapped(summary(shares, seconds), 2))
@@ -128,13 +129,20 @@ def html(code, shares, seconds, *, method=None, limits=None):
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
     cards = []
-    if limits is None:
-        limits = card.reference_lines(method)
-    for left, right, score, limit, verdict, detail in axes(shares, limits, method):
-        dot = "" if score is None else f'<i style="left:{score}%"></i>'
+    limits = card.reference_lines(method, limits)
+    population = method in card.POPULATIONS
+    for left, right, position, limit, verdict, detail in axes(shares, limits, method):
+        if population:
+            dot = "" if position is None else (
+                '<svg viewBox="0 0 240 8" preserveAspectRatio="none">'
+                f'<path d="M{position * 2.4:g} 4h.01"/></svg>')
+            track = f'<div class="track population">{dot}</div>'
+        else:
+            dot = "" if position is None else f'<i style="left:{position}%"></i>'
+            track = f'<div class="track" style="--line:{limit}%">{dot}</div>'
         sentence = f'<p>{escape(detail[0])} <span class="reference">{escape(detail[1])}</span></p>' if detail else ""
         cards.append(f'<li><strong>{escape(verdict)}</strong>{sentence}<div class="scale" aria-hidden="true">'
-                     f'<span>{escape(left)}</span><div class="track" style="--line:{limit}%">{dot}</div>'
+                     f'<span>{escape(left)}</span>{track}'
                      f'<span>{escape(right)}</span></div></li>')
     return f'''<!doctype html>
 <html lang="en">
@@ -159,7 +167,9 @@ li strong{{font-size:14px}} li p{{font-size:13px;margin:2px 0}}
 .scale{{display:grid;grid-template-columns:75px 1fr 75px;align-items:center;gap:10px;font:11px ui-monospace,monospace;margin:7px 0 3px}}
 .scale span:last-child{{text-align:right}} .track{{position:relative;height:4px;background:var(--secondary,var(--track));border-radius:4px}}
 .track::before,.track i{{position:absolute;top:50%;transform:translate(-50%,-50%);background:var(--accent-ink,var(--accent))}}
-.track::before{{content:"";left:var(--line);height:14px;width:1px}} .track i{{height:8px;width:8px;border-radius:50%}}
+.track:not(.population)::before{{content:"";left:var(--line);height:14px;width:1px}} .track i{{height:8px;width:8px;border-radius:50%}}
+.population>svg{{display:block;width:100%;height:8px;position:absolute;top:-2px;overflow:visible}}
+.population path{{stroke:var(--accent-ink,var(--accent));stroke-width:8;stroke-linecap:round;vector-effect:non-scaling-stroke}}
 footer{{font-size:12px;margin-top:15px}} figure{{margin:0;min-width:0}}
 figure>svg{{display:block;height:auto;width:100%;max-width:400px;margin-inline:auto;box-shadow:0 12px 34px #13191d23;border-radius:14px}}
 @media(max-width:550px){{main{{grid-template-columns:1fr}}figure>svg{{max-width:250px}}}}

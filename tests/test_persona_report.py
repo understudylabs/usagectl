@@ -3,6 +3,7 @@ import socket
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from statistics import NormalDist
 from unittest.mock import patch
 
 from scripts import persona_walkthrough
@@ -56,11 +57,11 @@ class PersonaReportTest(unittest.TestCase):
         self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", output)
 
     def test_plain_text_shows_tick_below_dot_when_both_land_in_the_same_cell(self):
-        output = report.plain("BDFM", [[10, 40], [10, 40], [2, 32], [24, 40]], 3, method=card.METHOD)
+        output = report.plain("BDFM", [[22, 40], [10, 40], [2, 32], [24, 40]], 3, method=card.V3_METHOD)
         verdict, _, comparison, bar, marker = output.split("\n\n")[2].splitlines()
         self.assertEqual(verdict.strip(), "Leaning Builder, close to most developers")
-        self.assertEqual(comparison, "    A typical developer: 25%.")
-        self.assertEqual(re.search(r"[─●]+", bar)[0].index("●"), 5)
+        self.assertEqual(comparison, "    A typical developer: 55%.")
+        self.assertEqual(re.search(r"[─●]+", bar)[0].index("●"), 11)
         self.assertEqual(bar.index("●"), marker.index("┼"))
 
     def test_plain_text_fits_in_78_columns_for_every_instrument_with_large_counts(self):
@@ -88,16 +89,38 @@ class PersonaReportTest(unittest.TestCase):
         self.assertNotIn("<small>", page)
         self.assertEqual(re.findall(r'--line:(\d+)%;?', page), ["55", "25", "35", "55"])
         self.assertEqual(re.findall(r'<i style="left:(\d+)%"', page), ["35", "20", "13", "60"])
-        current = report.html("BPFM", shares, 6, method=card.METHOD)
-        self.assertIn('<strong>More of a Builder than most developers</strong>', current)
-        self.assertEqual(re.findall(r'--line:(\d+)%;?', current), ["25", "25", "35", "55"])
-        self.assertEqual(re.findall(r'<i style="left:(\d+)%"', current), ["35", "20", "13", "60"])
         for rendered in (report.html, report.plain):
             generic = rendered("EPFM", shares, 6, limits=(40, 30, 40, 50))
             self.assertIn("Leaning Explorer, close to the line", generic)
             self.assertIn("Pair side of the line", generic)
             self.assertIn("The line: 40%.", generic)
             self.assertNotIn("developer", generic)
+
+    def test_v4_report_positions_are_percentiles_but_only_shares_and_comparisons_are_printed(self):
+        shares = [[15, 40], [8, 40], [4, 32], [24, 40]]
+        ascii_report = report.plain("BPCM", shares, 6, method=card.METHOD)
+        page = report.html("BPCM", shares, 6, method=card.METHOD)
+        scores = [38, 20, 13, 60]
+        comparisons = ["Builders: 25% or more.", "A typical developer: 25%.",
+                       "Controllers: 10% or more.", "A typical developer: 55%."]
+        expected_verdicts = ["More of a Builder", "More of a Pair", "More of a Controller", "More of a Marathoner"]
+        bars = re.findall(r"[─●]{21}", ascii_report)
+        svg_dots = re.findall(r'<path d="M([\d.]+) 4h\.01"/>', page)
+        self.assertEqual(len(bars), 4)
+        self.assertEqual(len(svg_dots), 4)
+        self.assertNotIn("┼", ascii_report)
+        self.assertNotIn("--line:", page)
+        self.assertNotIn('<i style="left:', page)
+        for index, (score, limit, sd) in enumerate(zip(scores, (25, 25, 10, 55), (.98, .37, 1.04, .39))):
+            expected = NormalDist(card.logit(limit), sd).cdf(card.logit(score))
+            self.assertEqual(bars[index].index("●"), round(20 * expected))
+            self.assertAlmostEqual(float(svg_dots[index]) / 240, expected, places=5)
+            for output in (ascii_report, page):
+                self.assertIn(f"{score}%", output)
+                self.assertIn(comparisons[index], output)
+                self.assertIn(f"{expected_verdicts[index]} than most developers", output)
+        for output in (ascii_report, re.search(r"<ul>(.*?)</ul>", page)[1]):
+            self.assertEqual(re.findall(r"\b(\d+)%", output), ["38", "25", "20", "25", "13", "10", "60", "55"])
 
     def test_drawings_match_their_exact_snapshots_and_print_verbatim(self):
         self.assertEqual(set(report.DRAWINGS), set(card.TYPES))
@@ -127,14 +150,14 @@ class PersonaReportTest(unittest.TestCase):
 
     def test_unmeasured_controller_has_no_percentage_or_dot(self):
         shares = [[9, 20], [20, 20], [0, 0], [13, 20]]
-        output = report.plain("EDFM", shares, 3)
+        output = report.plain("BDFM", shares, 3, method=card.METHOD)
         controller = output.split("\n\n")[4]
         self.assertTrue(controller.lstrip().startswith("Not enough to measure."))
-        self.assertIn("───────┼─────────────", controller)
+        self.assertIn("─────────────────────", controller)
         self.assertNotIn("%", controller)
         self.assertNotIn("●", controller)
-        html = report.html("EDFM", shares, 3)
-        self.assertEqual(html.count('<i style="left:'), 3)
+        html = report.html("BDFM", shares, 3, method=card.METHOD)
+        self.assertEqual(html.count('viewBox="0 0 240 8"'), 3)
         self.assertIn("Not enough to measure.", html)
 
     def test_walkthrough_uses_only_made_up_sessions_and_previews_both_editors(self):
@@ -159,10 +182,10 @@ class PersonaReportTest(unittest.TestCase):
         self.assertNotIn("→", progress)
         self.assertNotIn(words.PUBLISH_QUESTION, before)
         self.assertIn(words.PUBLISH_QUESTION, after)
-        self.assertIn("You're the Bass Guitar (BPFM). Publish your card?", after)
+        self.assertIn("You're the Cello (BPCM). Publish your card?", after)
         share_texts = [line for line in output.splitlines() if line.startswith("I'm the ")]
-        self.assertEqual(share_texts, [social.post_text("BPFM") + " via @orchestradotai #whatinstrumentareyou",
-                                       social.post_text("BPFM") + " #whatinstrumentareyou"])
+        self.assertEqual(share_texts, [social.post_text("BPCM") + " via @orchestradotai #whatinstrumentareyou",
+                                       social.post_text("BPCM") + " #whatinstrumentareyou"])
         self.assertIn(words.LINKEDIN_TAG_NOTE, output)
         self.assertIn('"name": "Avery Example"', output)
         self.assertNotIn("delete_token", output)

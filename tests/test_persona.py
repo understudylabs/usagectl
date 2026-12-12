@@ -16,6 +16,7 @@ import zlib
 from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import NormalDist
 from unittest.mock import patch
 from xml.etree import ElementTree
 
@@ -256,7 +257,7 @@ class PersonaTest(unittest.TestCase):
         self.assertIn("You changed code in 100% of your sessions with tools (20 of 20).", page)
         self.assertIn("A typical developer: 55%.", page)
         self.assertIn("<figure><svg", page)
-        self.assertEqual(page.count('class="track"'), 4)
+        self.assertEqual(page.count('class="track population"'), 4)
         self.assertIn("default-src 'none'", page)
         self.assertNotRegex(page, r"<(?:script|link|img|iframe)\b")
         self.assertNotIn(UNTRUSTED, page)
@@ -319,7 +320,7 @@ class PersonaTest(unittest.TestCase):
             status, out, _ = self.command(agent="claude")
         self.assertEqual(status, 0)
         controller = next(block for block in out.split("\n\n") if words.NOT_MEASURABLE in block)
-        self.assertIn("───────┼─────────────", controller)
+        self.assertIn("─────────────────────", controller)
         self.assertNotIn("●", controller)
         self.assertEqual(json.loads((self.location / "card.json").read_text())["shares"][2], [0, 0])
         axis = scale_rows((self.location / "card.svg").read_text())[2]
@@ -1310,7 +1311,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
         self.assertEqual({row["id"]: sessions.local_label(row)[2] for row in rows}, {"answer": "F", "refusal": "C"})
 
     def test_svg_dots_and_shares_match_the_type_at_each_boundary(self):
-        for index, (axis, line) in enumerate(zip(card.AXES, card.REFERENCE_LINES)):
+        for index, (axis, line, sd) in enumerate(zip(card.AXES, card.REFERENCE_LINES, (.98, .37, 1.04, .39))):
             for score in (0, line - 1, line, line + 1, 100):
                 with self.subTest(index=index, score=score):
                     scores = list(card.REFERENCE_LINES)
@@ -1319,14 +1320,16 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                     row = scale_rows(card.svg(code, scores=scores, method=card.METHOD))[index]
                     mark = float(row.find(f"{SVG_NS}line").get("x1"))
                     dot = float(row.find(f"{SVG_NS}circle").get("cx"))
-                    self.assertAlmostEqual(mark, 114 + 172 * line / 100, places=3)
-                    self.assertAlmostEqual(dot, 114 + 172 * score / 100, places=3)
+                    expected = NormalDist(card.logit(line), sd).cdf(card.logit(score))
+                    self.assertAlmostEqual(mark, 200, places=3)
+                    self.assertAlmostEqual(dot, 114 + 172 * expected, places=3)
                     favored = score >= line
                     self.assertEqual(code[index], axis[0] if favored else axis[2])
                     verdict, caption, reference = [text.text for text in row.findall(f"{SVG_NS}g/{SVG_NS}text")]
                     self.assertIn(axis[1] if favored else axis[3], verdict)
                     self.assertIn(f"{score}%", caption)
-                    self.assertEqual(reference, f"A typical developer: {line}%.")
+                    expected_reference = f"{axis[1]}s: {line}% or more." if index in (0, 2) else f"A typical developer: {line}%."
+                    self.assertEqual(reference, expected_reference)
 
     def test_rounded_session_share_at_a_limit_matches_the_inclusive_side(self):
         for index, limit in enumerate(card.REFERENCE_LINES):
@@ -1336,7 +1339,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
             self.assertEqual(scores[index], limit)
             code = card.type_for(scores)
             self.assertEqual(code[index], card.AXES[index][0])
-            row = scale_rows(card.svg(code, scores=scores))[index]
+            row = scale_rows(card.svg(code, scores=scores, method=card.METHOD))[index]
             self.assertEqual(row.find(f"{SVG_NS}line").get("x1"), row.find(f"{SVG_NS}circle").get("cx"))
 
     def test_packaged_pngs_match_their_current_types_and_have_no_metadata(self):

@@ -1,0 +1,11 @@
+{
+  "instrument-local-v4": {
+    "source": "Logit standard deviations are from nine public reference participants; each logit mean is set at the scoring cutoff.",
+    "axes": {
+      "builder": {"line": 25, "sd": 0.98, "judgement": true},
+      "delegator": {"line": 25, "sd": 0.37},
+      "controller": {"line": 10, "sd": 1.04, "judgement": true},
+      "marathoner": {"line": 55, "sd": 0.39}
+    }
+  }
+}
