@@ -1,82 +1,166 @@
 {
-  "BDCS": {
-    "share_svg": "bba7195e98155fbe2e0d78475479a6d165bbd53a4833382c1d3c050983eb43a4",
-    "personal_blank_svg": "e28e04eab8d59d51f39384e014266212b1baeb529ca46699166cc7f1963b1322",
-    "png": "481a7f7464be690ecd76ec5314d45c6bdbbe8dad6b20561c3f65efa531cbd1bc"
+  "blue": {
+    "BDCS": {
+      "share_svg": "9b084158178f00e0717683e6465100fedfce6a94b52d71c40fa8ba3402364c43",
+      "personal_blank_svg": "d45b35a8b9af68fbd1baea162a0c67de0a7d9f3cf3511e65734d48f202232ec5",
+      "png": "5cbb01299b6e8bffd2d224b4d1beb09c75ad456e7a65ae0168ab9252caa4aedc"
+    },
+    "BDCM": {
+      "share_svg": "cc79ca622ee39fc9308a228332a3ec0cc4febc0b3834b61c28fd5484655ed933",
+      "personal_blank_svg": "1484b42b4a8499e393d04987a47245975f0bf8d7ca7f24e5916867958db9c980",
+      "png": "ef232106c22617a7b8872fc50e2e5642be6b3fcaab4f81a080305c9e91da038a"
+    },
+    "BDFS": {
+      "share_svg": "52e78dcd33680669739b8806156551a0e1f3603ffee3ab1ad57e1794f0dc04ca",
+      "personal_blank_svg": "cd3f739c5922b40902c1900203e7bf46ea19fc59528a95be8684006d37a6eca2",
+      "png": "d2e30ff70a1536c9f1167baeabbb377bdc7ae35d63b675cd185ed741594ded9f"
+    },
+    "BDFM": {
+      "share_svg": "b65741248447bfe85255f127ed99754e1f0eb5e34524542cb790c4471708a7eb",
+      "personal_blank_svg": "207a244283ca173da66a4b5d0d940113600adf5839d77c0318b766228da021ca",
+      "png": "64ae1e0b577d955acc54b5124e4a5b086e31bbb5db27b5acc1f80eab731b3851"
+    },
+    "BPCS": {
+      "share_svg": "e95e961ae132a395a96fa05cfd22eb60838f0f9712ded8ea9760a4adf9857e06",
+      "personal_blank_svg": "018b963b69c79e207d46c4c23f38bbb2f2675c915dd40a32df3ee1ce0f0cb6b9",
+      "png": "948e3ec237a147f1967e6acafc48805e1b76454a748bbdec846bbadcf73d0841"
+    },
+    "BPCM": {
+      "share_svg": "50a6aae9dd4641c31c085c1379f4a0bbaa60461601a631a7917f987ad0e2356c",
+      "personal_blank_svg": "546c91ba4dc06e205ad30e25ea78f0b9e200f9665be441472672beddb6426a69",
+      "png": "da9ea052607d5df50e2837392f0d777a1f271362f987f982a973269574ba3457"
+    },
+    "BPFS": {
+      "share_svg": "863290939d59ceffde7ae945e2869b594d757b2376b1e8caa1cc9d4d4e631e00",
+      "personal_blank_svg": "b712285d9505752ab411cd4b678627dd96008fe84e886c1d43660d1cd0e9851c",
+      "png": "acb9aab4576e650a28e81a9f8a3fb2e999239a26f521086824b6470b4a22d6ac"
+    },
+    "BPFM": {
+      "share_svg": "90d924f11ca5f40bff224bbc30085a9281932a13bfc56cde5ae5af8d4e8c8195",
+      "personal_blank_svg": "9138f2217f08c5fe259a23cdbb065d645d3564579da96733740749ea91be90a9",
+      "png": "0a4dea93c80bb0f72dfdaca30018022cd0fbb311b57d340012897ed4869cbdf4"
+    },
+    "EDCS": {
+      "share_svg": "282e211cf8ce55bd4c457558d262b3c20ec016f2d6be8cdd7309fafbd3cda04b",
+      "personal_blank_svg": "83b80450d227b598bde276438fb4553764aac100791b80d3e2562c5eb224819b",
+      "png": "54de1b863b87f950c830131bc8c581b9c402868c08b1aea8edf63e9a80f36093"
+    },
+    "EDCM": {
+      "share_svg": "9188088b61582c7f7a772e9654c5c3400034dd2344f3d34fe0c886e90a938d08",
+      "personal_blank_svg": "702084ce9aa2ba8c0fbf1779e813128f3829bc86e11ff677c77653f06c5c348f",
+      "png": "fb8eb22e9df695ff15b1eb4562659c060d295336996d24db8e735f9a35683a41"
+    },
+    "EDFS": {
+      "share_svg": "a1077d2ef00303e91254bb627a2c1ff49074da495d8ee7ebc3105ecb76428973",
+      "personal_blank_svg": "a3f6ce5a48e5346889638b075f0e4e1679b9a1c941fdda43376123ea6cd31db6",
+      "png": "73a3e5c8dc952ced205e36258c9c5cd1c483da3383af13d62824126cbfabc3c4"
+    },
+    "EDFM": {
+      "share_svg": "7dd89c08373f17c19fa93de712d7b6b0cf5038fad1bc736a69eb6f135847dd8f",
+      "personal_blank_svg": "46967471f9e624767f2da975904058863e38f07f0a2a1e51069b08d91d6a96d7",
+      "png": "8ae7daac62451d0db00a499ceeffbc8e1bd012cd2ae5d459cf53a4039d19d6c7"
+    },
+    "EPCS": {
+      "share_svg": "6e55d7c2eac023d3796c3669625bbe25be6c1978aeb3f10bf76159cd2595f833",
+      "personal_blank_svg": "25d93600b863c244ba2e01c79f39e098579f473aedfe7b52f024e2e071689186",
+      "png": "826bd324b05444de566a1a86612c34c1691912061c5d76f1bd35021b51c978f5"
+    },
+    "EPCM": {
+      "share_svg": "20d5df867394abf2fe1c299c6e98dddc15c368d77af5e741eb1edd70e56432f2",
+      "personal_blank_svg": "02c13612bcf1f31b407a9d0c780f767e98194418fdf7688d216279bb03c79014",
+      "png": "02e11ab4496e1c9ba6ed5db75f260c34185d6a8226aa0403b9fe55edcb11c761"
+    },
+    "EPFS": {
+      "share_svg": "ef0513836ae509997d6020bf7b0c2515aba9952a5d7a2a69411d887447e4b364",
+      "personal_blank_svg": "0f95b8e8b9d77289a77228065d956d87c6dfa90e29fb26c06f265c3568e3e5e0",
+      "png": "63e39110ac2c33c041ef5ab23b160f49633c43affc2ca2e112f12e7e8d27f82c"
+    },
+    "EPFM": {
+      "share_svg": "74c931f04790c02fc4d0791cec35e2626e025deca0887488af01dc717ddd3bc4",
+      "personal_blank_svg": "2e30ea8328283a675f21634c0567980608c0b203be0d2d85e92ae47b427c76d0",
+      "png": "6ffccf537603eabc9b34f41dddae6c597083d3e44f11fae5aeb56d2045982174"
+    }
   },
-  "BDCM": {
-    "share_svg": "068d5c48a2f078fc42792a5043fbd71089ecb561c72d077253573e03ff23bd37",
-    "personal_blank_svg": "e38dcc0b572421c771cfd881aac57b870491f4465fc7e8fcdda2208d9590a4d4",
-    "png": "a40f3ff5fa8b2ab1c078fdff88bc84856db9e19cf8bd5c86d4699d40599f1822"
-  },
-  "BDFS": {
-    "share_svg": "b8799814044704da4c2ec129607c625076b326109fe1823b29ead8e74054c027",
-    "personal_blank_svg": "499cd6755765edc19fa8c235ec7d72ddf36592a1310a2ea09790ab192cfb9a07",
-    "png": "e4f3f0560c708fd1aa1a50b3e6dc6f0afd80eec88143160cc2a50c1dfeba53f0"
-  },
-  "BDFM": {
-    "share_svg": "951db96c414105179cd5d56de8de98356dbfc11f1a9e8c03ba80907fed91220f",
-    "personal_blank_svg": "5a7663cd3a3c70777f012d1a9a5f211159f0cf87164221038d5d444d9f279b69",
-    "png": "44efde209344c021476c78f4823528c0ba047fdb21c3b349165f6bc1823cb75f"
-  },
-  "BPCS": {
-    "share_svg": "3319aebfaa23b0e9b2a0c8a310b92c838481a350ced691a2185c14b1d1c29999",
-    "personal_blank_svg": "e3eb31636e3a5898bae84030ebbc8f23a2e2525e690b52cf922c730d8e7e522c",
-    "png": "34284a1cd17ae9d4ce247792042ec8733ffb6bf171df10577fdce60353c1464c"
-  },
-  "BPCM": {
-    "share_svg": "df0d622535b64a366ad3b97e9e2281f7204aff70426e10015f47c8061a5338ee",
-    "personal_blank_svg": "97f00939ffa217a876eefa98d21b942fea34e29cfe1b6ce7ba32d9332a992b83",
-    "png": "72ccbb71a4a277031d079b7279c466573b743bf704b897559ad403d005bec980"
-  },
-  "BPFS": {
-    "share_svg": "d28b82bd317008d1d7abdaccd2d3106795a4dea89d346e61a87a6736365184d7",
-    "personal_blank_svg": "634b61d7aa476df89c8929528131e370ac02d43164a73878e701a709841d16fe",
-    "png": "997e405bdb54055d33f5629cb6e376387a21ec7968f33ddf918ccb98d9628160"
-  },
-  "BPFM": {
-    "share_svg": "660939f591c73658240c2ab41612a09049b23816aa1d9a9ad65fcfb5b19b8859",
-    "personal_blank_svg": "fa05853a94d1527d5d337ea74f3dcc13807edde952948b896897bc29aa96ba0d",
-    "png": "8a3d3e35138444f54cbcd49a38c1e539df9d49f4782e1d07f658fbb1b5c62292"
-  },
-  "EDCS": {
-    "share_svg": "7c74dac91d7a2ce633478e2cce4ba9608e6293d2c05ffd2a40829ca724cd07dd",
-    "personal_blank_svg": "5d05eeb479072b5a89a5fceab608357e91431d1088c56157dc6f07e8e2668b67",
-    "png": "0e91fc2afa24bae602f1096dbc945d722e7f952398f6f00ce246f93ee1e712df"
-  },
-  "EDCM": {
-    "share_svg": "4a1d7678f233d4b30c972d02b22dfa4a851bd440ca1789769983a33f58833649",
-    "personal_blank_svg": "b0e2f5a0361bb8f4395af606efe6cae215d975f51f990d4f40165ab050480638",
-    "png": "fee641adaa7e09cdf132e54007d4cfa747c2e255180eac38bd1d3b35f1b9d02f"
-  },
-  "EDFS": {
-    "share_svg": "9c9c9eb4e8776d20ccdf303821975150dc9b342c46571dc587c68602036c0c8d",
-    "personal_blank_svg": "16a1bbe815f065e53426e6243c0ab767e7e859299ea9c656c4220c589dc8bc21",
-    "png": "0d5211f702e23d6d710765f31d5489953589707021d58e43623d41bafe73a9b2"
-  },
-  "EDFM": {
-    "share_svg": "8797838600708715ed15cd3682240b761ac11212301144767e04a04fceed58d0",
-    "personal_blank_svg": "404e99d0114e46cd9bd2066950845374b7dc234cdfcee4a054ec0406510d3498",
-    "png": "fef84748de62d08b13ffa432701d313d9ebe32479549ec7ad23f3c67c733b48b"
-  },
-  "EPCS": {
-    "share_svg": "46aa501cbda8e1f81f152b57f06fce243f67865bc0969c908fc3f6301c5c572b",
-    "personal_blank_svg": "8fe653a14efb300f945c2a86c3c104c60ad7df0ff5d0d3247e36903206505d18",
-    "png": "374fb75c1767058f2f0ab0b8d8f43ffd12456049d9010634bd2d9b6f2dfbeb96"
-  },
-  "EPCM": {
-    "share_svg": "d1e6e2047d43a5a3d4af275afd418daef7f1cf175308e4728967e0dbd80425bf",
-    "personal_blank_svg": "6c688cfce681b286d66a59531f8ab5e1af57a531e1fcbcb334ffb501366135e9",
-    "png": "1f5a06076eaa5506f2889954d1e1c493db0a491228eb1aefc90b8010f73092c0"
-  },
-  "EPFS": {
-    "share_svg": "2a277ef6b5b89c3265266aed2740a5d314a9f12651d8200cdc42f60a5803b76d",
-    "personal_blank_svg": "babe9fe8d2a7a02d7cf9d86ac09d8f90a969f68fa592ef40dcbbd75d53f2ee72",
-    "png": "832d3596bd3dcd1f2cd52c9ff6fe4470d7635e07f6d14b2fd1425dba1ee08341"
-  },
-  "EPFM": {
-    "share_svg": "504fc6697247ee861fca842c30f93cc68c68cabecea2bcb5093db44467e80ab3",
-    "personal_blank_svg": "17b1727e692644a3444532efa31ef18f92c233995855b9f4cf2fe9a6451c5016",
-    "png": "1db240368b66cd9aa0352032adbec30144724b0529e4580c1b213bba72f683bf"
+  "white": {
+    "BDCS": {
+      "share_svg": "dcb877a56562e2b0b1c8f6c84ec2f26d4f3b9a047e9e955c9aa84a39477c0ac8",
+      "personal_blank_svg": "52f0fd8c631cc88582f45afc4996b3b851100fc5a4d00bc55c4a2afda9d9b2f1",
+      "png": "bc0dd3902a692ca9cee25887ae04e8b27da585ac2d23f9f049237f0ca8d91b07"
+    },
+    "BDCM": {
+      "share_svg": "9f4ae0dce3feb12862581ff74758de2a32ef47af33df43631a88c82b267452a5",
+      "personal_blank_svg": "6dfb915a1ea35ddfd44843ff6c3c9892badc414ae939485350b47912b56fd81a",
+      "png": "18682fa4cf2acadcb454e727a6ad4ab049b86f5c2e33da25a1b59b3774f0cb74"
+    },
+    "BDFS": {
+      "share_svg": "7fd5966ed38c3614d6145afd1419d364c2198a91148a91d8b69b3e488942e328",
+      "personal_blank_svg": "55428e8da821950cab7edc700502305d5dea1a6c7047f3406d36dc53a865cbe9",
+      "png": "3ef15f19ce05d7dd7a17f38e4e29b9fe4769154a88e97e0af8bf79f96d9ae26b"
+    },
+    "BDFM": {
+      "share_svg": "4ffff4f909c33d1ba5ab55fb29324aa037a80b4f92732b72cb60006ce84b20e2",
+      "personal_blank_svg": "35c05113f17d4326aa4c44c0ac1db93eada608ee8404bed92ec9b6bb4e034436",
+      "png": "dbf8a1ea6aa108ec450d29b769488f2812def1f72cba0403e537b4a54fd2e041"
+    },
+    "BPCS": {
+      "share_svg": "8189c5243f281f6de806bbdc86d0069c94bbf6f6fcae4d579d1d0c2c9fe1b00b",
+      "personal_blank_svg": "89b4e16c0e122ea7fcadc286f6413e2dda9ade378a4d898bf81debd1ceb2241f",
+      "png": "01e7f248edf8c8e1e34bdaeb2cc316820e49759e27a3f9e3ee3a7b1b53f76742"
+    },
+    "BPCM": {
+      "share_svg": "d8c05118fa6c5359e89fa5e5f36b8a4cf9648891d2fdb3f6afb1f61697c07102",
+      "personal_blank_svg": "9abd24e5a259c9cde006d113ea66da4cfb72f893097c012b831070eded2cd150",
+      "png": "5a58035e26ba8f4baa328112715811c7aa0f586ff23e5172271b696d1aa758a0"
+    },
+    "BPFS": {
+      "share_svg": "f5a448f9cebada1297c763129a8b0f1bd014fa89be8a195de41925c86a41dd92",
+      "personal_blank_svg": "b7be9a9e70527e44cc5e58a07bbacdfbd3733daaf631ecdc04070285f9dbc984",
+      "png": "0d2bea59eb96979d3001d8d729ab18b7c530e012425e87906eba8fb373629f1a"
+    },
+    "BPFM": {
+      "share_svg": "5df95ba8a94c71fc02ff4a6123b30006177f89d2679f313f0641899ec348d10d",
+      "personal_blank_svg": "70ada65e6827a85043cfd53015d27c06537460cd184f666ea3dd7b3cb8d1d830",
+      "png": "a6dfba4470727d01f996b75e1c6993727dcd88ac6ef7c43d289b904c97799553"
+    },
+    "EDCS": {
+      "share_svg": "6660f3188d9b4157edacd7652557c8f688ddf41577a6764633269036d7a9a485",
+      "personal_blank_svg": "ae27ec4a6c167af147e93af606ece245332d8edd62e876fd730cdfbc57037dda",
+      "png": "a45f34534df15c6343b1e07f850d289b3f832bcb79eb84db7cf725126eaa59c7"
+    },
+    "EDCM": {
+      "share_svg": "494647c33772a88ecad6e167b2c2af09b288d7ee9d398bc430894f47fe2f7235",
+      "personal_blank_svg": "028d7cb7e3b9b0c48101738d3a752928f59b2bf6ecbacc1b820ea4f771951ff2",
+      "png": "6187390b189faa9f43bee6d110e51d1fdb19d194014ebf979ee97029d4e240f1"
+    },
+    "EDFS": {
+      "share_svg": "381771c726a176ec79ecf9c6bbff8994de5df76d9104b03afd886ae633e30293",
+      "personal_blank_svg": "9dcf47f5b8ef801f7694f1951ad95e2d59f3ad7c938eacfe2bdb51c7884f4f42",
+      "png": "adc8f968d9a3d0555238d4a5b1e386ba107fc504b36f188ca7fa6ad218e89c91"
+    },
+    "EDFM": {
+      "share_svg": "30a2af0899a5f3999d18f95e9e29127b0309cba5d8a2360c49a2428fe09deada",
+      "personal_blank_svg": "2570cb3ffa1278c850bcfb4fbbb92c9f31dde3cdab73330d896ba75c8c36745c",
+      "png": "c56cb4b0300f577c11e5bc29e7cf1713d15c350ca1c94598d7debaef3790572c"
+    },
+    "EPCS": {
+      "share_svg": "7209a4612bb21099ab2f091ecd48b15b05275c35f8595b3f335b774788d8d3b9",
+      "personal_blank_svg": "7dbb598e26872fc0f952ca4f134a8424e7028ab1904f3ef2a7c7ab75668995f5",
+      "png": "14cb99191f705fc74a62c858bb4560333215b21fa21354e46b0b512281769ca8"
+    },
+    "EPCM": {
+      "share_svg": "8abd35155be3b3ee7cc3fa8ae074942a4ed95ea163f0dd1afbca12cef0a2e688",
+      "personal_blank_svg": "84a310b52d907f9c0b82c8b2f650e7d8f2d159e7b440c87aee6aa5abeb507473",
+      "png": "13942168c1f4adfe710e60eec0e0e8685b4dd7fc999f41f308fd41988071b260"
+    },
+    "EPFS": {
+      "share_svg": "d0fc55819c21499b7d4a3eb158486161a540f52a21a7fc9fd8082ff3f3c77e33",
+      "personal_blank_svg": "713dabbb9dee836b59621d3f0e2c8a4d8dae5bff77dafbb4d3c4e955417c373e",
+      "png": "73e229417d675a1c625299b623f39f557e844115dac92877db0db03261745d26"
+    },
+    "EPFM": {
+      "share_svg": "b6881102dbbc256cb7cd3642a2d341cb1301b564dd4183c904708e0810aeb5f9",
+      "personal_blank_svg": "96cb0abb23266a5bd62207b5502af3215846a012720aaf9c7326de02d08f0bb8",
+      "png": "209cbd23ae398fa992585fe210b6485849f4b22fdb8e7ed3e59943533f10bda7"
+    }
   }
 }

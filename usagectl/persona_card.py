@@ -22,6 +22,8 @@ METHOD_LINES = {V3_METHOD: (55, 25, 35, 55), **{
 REFERENCE_LINES = METHOD_LINES[METHOD]
 WIDTH, HEIGHT = 400, 590
 PERSONAL_SCORED_HEIGHT = 711
+THEMES = ("blue", "white")
+DEFAULT_THEME = "blue"
 TYPES = words.INSTRUMENTS
 FAMILIES = {"BD": "Percussion", "BP": "Strings", "ED": "Brass", "EP": "Woodwinds"}
 SCALE_LABELS = tuple((axis[3], axis[1]) for axis in AXES)
@@ -29,6 +31,8 @@ SCALE_LEFT, SCALE_RIGHT = 114, 286
 SCALE_TOP, SCALE_STEP = 493, 26
 ART_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 ART_SHADOW = re.compile(r'<ellipse cx="200" cy="262"[^>]*/>')
+ART_DISC = re.compile(r'^<circle cx="200" cy="150" r="128" fill="#[0-9A-Fa-f]{6}"/>')
+LOGO_VIEW_BOX = "0 0 1350.0000 177.1414"
 
 
 def shares(labels):
@@ -124,13 +128,20 @@ def score_lines(scores, *, method=None, lines=None):
             for index, (score, line) in enumerate(zip(scores, lines))]
 
 
+def validate_theme(theme):
+    if theme not in THEMES:
+        raise ValueError(words.INVALID_THEME)
+    return theme
+
+
 def artwork(shapes):
     return ART_SHADOW.sub("", shapes, count=1)
 
 
-def _outline(lines, glyphs):
+def _outline(lines, glyphs, colors):
     groups = []
     for font, scale, x, y, fill, positions in lines:
+        fill = colors.get(fill, fill)
         paths = []
         for glyph, dx, dy in positions:
             shift = f' transform="translate({dx} {dy})"' if dx or dy else ""
@@ -158,32 +169,41 @@ def _scales(scores, ink, lines, method):
         captions = ""
         if measured:
             verdict = axis_verdict(index, score, line, method)
-            captions = (f'<text x="26" y="{row - 37:g}" fill="{ink}" font-size="12" font-weight="bold">'
+            captions = (f'<text x="26" y="{row - 37:g}" fill="{ink}" font-size="12" font-weight="700">'
                         f'{html.escape(verdict)}</text>')
             captions += "".join(f'<text x="26" y="{row - offset:g}" fill="{ink}" font-size="10">'
                                 f'{html.escape(detail)}</text>' for offset, detail in
                                 zip((24, 12), share_detail(index, score, line, method)))
         rows.append(f'<g id="scale-{index + 1}">'
                     f'<title>{html.escape(words.SCALE_DESCRIPTION.format(left=left, right=right))}</title>'
-                    f'<g font-family="Arial, sans-serif">{captions}</g>'
-                    f'<text x="26" y="{row + 3:g}" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{left}</text>'
-                    f'<text x="374" y="{row + 3:g}" text-anchor="end" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{right}</text>'
+                    f'<g font-family="Inter, system-ui, sans-serif">{captions}</g>'
+                    f'<text x="26" y="{row + 3:g}" fill="{ink}" font-family="Inter, system-ui, sans-serif" font-size="10">{left}</text>'
+                    f'<text x="374" y="{row + 3:g}" text-anchor="end" fill="{ink}" font-family="Inter, system-ui, sans-serif" font-size="10">{right}</text>'
                     f'<path d="M{SCALE_LEFT} {row:g}H{SCALE_RIGHT}" stroke="{ink}" stroke-width="2"/>'
                     f'<line x1="{limit:g}" x2="{limit:g}" y1="{row - 6:g}" y2="{row + 6:g}" '
                     f'stroke="{ink}" stroke-width="2"/>{dot}</g>')
     return "".join(rows)
 
 
-def svg(code, *, scores=None, personal=True, data=None, method=None, lines=None):
+def svg(code, *, scores=None, personal=True, data=None, method=None, lines=None, theme=DEFAULT_THEME):
+    validate_theme(theme)
     if data is None:
         data = json.loads((DATA / "persona-card-design.json").read_text(encoding="utf-8"))
     name, tagline = TYPES[code]
     family = FAMILIES[code[:2]]
-    background, ink, palette = data["families"][code[:2]]
+    palette = data["families"][code[:2]][2]
+    style = data["themes"][theme]
+    background = style["background"]
+    ink = style["text"]
+    secondary = style["secondary_text"]
+    disc = style["disc"]
+    edge = style.get("edge")
+    logo = data["logos"][style["logo"]]
     design = data["types"][code]
     layout = design["personal" if personal else "share"]
     art = json.loads((DATA / "persona-instruments.json").read_text(encoding="utf-8"))[code]
     art = ART_COLOR.sub(lambda match: palette[match[0]], artwork(art))
+    art = ART_DISC.sub(f'<circle cx="200" cy="150" r="128" fill="{disc}"/>', art, count=1)
     letters = {letter: label for axis in AXES for letter, label in zip(axis[::2], axis[1::2])}
     description = f'{family}. {tagline} ' + ", ".join(letters[letter] for letter in code) + "."
     footer = ""
@@ -196,27 +216,34 @@ def svg(code, *, scores=None, personal=True, data=None, method=None, lines=None)
             words.SCALE_DESCRIPTION.format(left=left, right=right) for left, right in SCALE_LABELS))
         if scores is not None and scores[2] is None:
             description += words.NO_CONTROLLER_EVIDENCE
-    text = layout['text'][:-8] if personal else layout['text']
+    frame = (f'\n<rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1}" rx="13.5" '
+             f'fill="none" stroke="{edge}" stroke-width="1"/>') if edge else ""
+    text = layout["text"]
+    colors = {"text": ink, "secondary_text": secondary}
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" viewBox="0 0 {WIDTH} {height}" role="img">
 <title>{name} — {code}</title>
 <desc>{html.escape(description)}</desc>
-<rect width="{WIDTH}" height="{height}" rx="14" fill="{background}"/>
-<svg x="14" y="39.2" width="372" height="{layout['art_height']}" viewBox="{design['view_box']}">{art}</svg>
-<path d="M26 {layout['divider']}H374" stroke="{ink}" stroke-width="2"/>
-{_outline(design['header'] + text, data['glyphs'])}
+<rect width="{WIDTH}" height="{height}" rx="14" fill="{background}"/>{frame}
+<svg x="26" y="24" width="137" height="18" viewBox="{LOGO_VIEW_BOX}">{logo}</svg>
+<svg x="14" y="54" width="372" height="{layout['art_height']}" viewBox="{design['view_box']}">{art}</svg>
+<path d="M26 {layout['divider']}H374" stroke="{ink}" stroke-width="1"/>
+{_outline(design['header'] + text, data['glyphs'], colors)}
 {footer}
 </svg>
 '''
 
 
-def png_path(code):
+def png_path(code, *, theme=DEFAULT_THEME):
     if code not in TYPES:
         raise ValueError(words.INVALID_INSTRUMENT)
-    path = DATA / "persona-cards" / f"{code}.png"
-    if path.is_symlink() or path.parent.is_symlink() or DATA.is_symlink():
+    validate_theme(theme)
+    folder = DATA / "persona-cards" if theme == DEFAULT_THEME else DATA / "persona-cards" / theme
+    path = folder / f"{code}.png"
+    checks = (path, path.parent, DATA) if theme == DEFAULT_THEME else (path, path.parent, path.parent.parent, DATA)
+    if any(candidate.is_symlink() for candidate in checks):
         raise ValueError(words.PNG_SYMLINK)
     return path
 
 
-def png(code):
-    return png_path(code).read_bytes()
+def png(code, *, theme=DEFAULT_THEME):
+    return png_path(code, theme=theme).read_bytes()

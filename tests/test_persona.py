@@ -1345,53 +1345,96 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
 
     def test_packaged_pngs_match_their_current_types_and_have_no_metadata(self):
         digests = json.loads(Path(__file__).with_name("persona-card-digests.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(digests), set(card.TYPES))
-        self.assertEqual({path.stem for path in (card.DATA / "persona-cards").glob("*.png")}, set(card.TYPES))
-        size = 0
-        for code, (name, _) in card.TYPES.items():
-            with self.subTest(code=code):
-                public = card.svg(code, personal=False)
-                blank = card.svg(code)
-                for kind, svg in (("share_svg", public), ("personal_blank_svg", blank)):
-                    graphic = ElementTree.fromstring(svg)
-                    self.assertEqual(graphic.find(f"{SVG_NS}title").text, f"{name} — {code}")
-                    self.assertEqual(graphic.get("viewBox"), "0 0 400 590")
-                    self.assertFalse(re.search(r"\d|Local rank|On-device rules|Agent-labeled",
-                                               graphic.find(f"{SVG_NS}desc").text))
-                    self.assertNotRegex(svg, r'<(?:style|script|filter)\b|\b(?:style|href)=|url\(')
-                    if kind == "share_svg":
-                        self.assertNotIn("<text", svg)
-                    self.assertEqual(hashlib.sha256(svg.encode("utf-8")).hexdigest(), digests[code][kind])
-                self.assertEqual(scale_rows(public), [None] * 4)
-                self.assertTrue(all(row.find(f"{SVG_NS}line") is not None and row.find(f"{SVG_NS}circle") is None
-                                    for row in scale_rows(blank)))
-                png = card.png(code)
-                size += len(png)
-                self.assertEqual(hashlib.sha256(png).hexdigest(), digests[code]["png"])
-                self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
-                self.assertEqual(struct.unpack(">II", png[16:24]), (800, 1180))
-                self.assertEqual(png[24:26], b"\x08\x03")
-                chunks = []
-                offset = 8
-                while offset < len(png):
-                    length = struct.unpack_from(">I", png, offset)[0]
-                    end = offset + 8 + length
-                    chunk = png[offset + 4:end]
-                    self.assertEqual(zlib.crc32(chunk), struct.unpack_from(">I", png, end)[0])
-                    chunks.append((chunk[:4], chunk[4:]))
-                    offset = end + 4
-                self.assertEqual(offset, len(png))
-                tags = [tag for tag, _ in chunks]
-                self.assertEqual(tags[0], b"IHDR")
-                self.assertEqual(tags[-1], b"IEND")
-                self.assertEqual(set(tags), {b"IHDR", b"PLTE", b"IDAT", b"IEND"})
-                palette = dict(chunks)[b"PLTE"]
-                pixels = zlib.decompress(b"".join(data for tag, data in chunks if tag == b"IDAT"))
-                self.assertEqual(set(pixels[::801]), {0})
-                background = ElementTree.fromstring(public).find(f"{SVG_NS}rect").get("fill")
-                for corner in (pixels[1], pixels[800], pixels[-800], pixels[-1]):
-                    self.assertEqual(palette[corner * 3:corner * 3 + 3], bytes.fromhex(background[1:]))
-        self.assertLess(size, 1_000_000)
+        self.assertEqual(set(digests), set(card.THEMES))
+        for theme in card.THEMES:
+            theme_digests = digests[theme]
+            self.assertEqual(set(theme_digests), set(card.TYPES))
+            folder = card.DATA / "persona-cards" if theme == card.DEFAULT_THEME else card.DATA / "persona-cards" / theme
+            self.assertEqual({path.stem for path in folder.glob("*.png")}, set(card.TYPES))
+            size = 0
+            for code, (name, _) in card.TYPES.items():
+                with self.subTest(theme=theme, code=code):
+                    public = card.svg(code, personal=False, theme=theme)
+                    blank = card.svg(code, theme=theme)
+                    for kind, svg in (("share_svg", public), ("personal_blank_svg", blank)):
+                        graphic = ElementTree.fromstring(svg)
+                        self.assertEqual(graphic.find(f"{SVG_NS}title").text, f"{name} — {code}")
+                        self.assertEqual(graphic.get("viewBox"), "0 0 400 590")
+                        self.assertFalse(re.search(r"\d|Local rank|On-device rules|Agent-labeled",
+                                                   graphic.find(f"{SVG_NS}desc").text))
+                        self.assertNotRegex(svg, r'<(?:style|script|filter)\b|\b(?:style|href)=|url\(')
+                        if kind == "share_svg":
+                            self.assertNotIn("<text", svg)
+                        self.assertEqual(hashlib.sha256(svg.encode("utf-8")).hexdigest(), theme_digests[code][kind])
+                    self.assertEqual(scale_rows(public), [None] * 4)
+                    self.assertTrue(all(row.find(f"{SVG_NS}line") is not None and row.find(f"{SVG_NS}circle") is None
+                                        for row in scale_rows(blank)))
+                    png = card.png(code, theme=theme)
+                    size += len(png)
+                    self.assertEqual(hashlib.sha256(png).hexdigest(), theme_digests[code]["png"])
+                    self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+                    self.assertEqual(struct.unpack(">II", png[16:24]), (800, 1180))
+                    self.assertEqual(png[24:26], b"\x08\x03")
+                    chunks = []
+                    offset = 8
+                    while offset < len(png):
+                        length = struct.unpack_from(">I", png, offset)[0]
+                        end = offset + 8 + length
+                        chunk = png[offset + 4:end]
+                        self.assertEqual(zlib.crc32(chunk), struct.unpack_from(">I", png, end)[0])
+                        chunks.append((chunk[:4], chunk[4:]))
+                        offset = end + 4
+                    self.assertEqual(offset, len(png))
+                    tags = [tag for tag, _ in chunks]
+                    self.assertEqual(tags[0], b"IHDR")
+                    self.assertEqual(tags[-1], b"IEND")
+                    self.assertEqual(set(tags), {b"IHDR", b"PLTE", b"IDAT", b"IEND"})
+                    palette = dict(chunks)[b"PLTE"]
+                    pixels = zlib.decompress(b"".join(data for tag, data in chunks if tag == b"IDAT"))
+                    self.assertEqual(set(pixels[::801]), {0})
+                    for corner in (pixels[1], pixels[800], pixels[-800], pixels[-1]):
+                        self.assertEqual(palette[corner * 3:corner * 3 + 3], b"\xff\xff\xff")
+            self.assertLess(size, 1_000_000)
+
+    def test_card_theme_option_renders_blue_default_and_white_variant(self):
+        write_sessions(self.home, 20)
+        # Default blue theme
+        self.assertEqual(self.command(agent="claude")[0], 0)
+        blue_svg = (self.location / "card.svg").read_text(encoding="utf-8")
+        self.assertIn('fill="#19A9EB"', blue_svg)
+        self.assertIn('<circle cx="200" cy="150" r="128" fill="#FFFFFF"/>', blue_svg)
+        self.assertNotIn('stroke="#DDE1E7"', blue_svg)
+        self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="blue"))
+
+        # White theme on main command, finish, report, and copy-card
+        self.assertEqual(self.command("--card-theme", "white", agent="claude")[0], 0)
+        white_svg = (self.location / "card.svg").read_text(encoding="utf-8")
+        self.assertIn('fill="#FFFFFF"', white_svg)
+        self.assertIn('stroke="#DDE1E7"', white_svg)
+        self.assertIn('<circle cx="200" cy="150" r="128" fill="#19A9EB"/>', white_svg)
+        self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="white"))
+
+        # Finish with white theme restores white PNG without rescanning
+        (self.location / "card.png").unlink()
+        with patch.object(sessions, "collect", side_effect=AssertionError("rescan")):
+            self.assertEqual(self.command("finish", "--card-theme", "white", agent="claude")[0], 0)
+        self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="white"))
+
+        # HTML report supports white theme (both before and after subcommand)
+        report_white = self.home / "white.html"
+        report_white_pre = self.home / "white-pre.html"
+        self.assertEqual(self.command("report", "--html", str(report_white), "--card-theme", "white", agent="claude")[0], 0)
+        self.assertEqual(self.command("--card-theme", "white", "report", "--html", str(report_white_pre), agent="claude")[0], 0)
+        html_white = report_white.read_text(encoding="utf-8")
+        self.assertEqual(html_white, report_white_pre.read_text(encoding="utf-8"))
+        self.assertIn('stroke="#DDE1E7"', html_white)
+        self.assertIn('<circle cx="200" cy="150" r="128" fill="#19A9EB"/>', html_white)
+
+        # Invalid theme is rejected
+        with self.assertRaises(ValueError):
+            card.svg("BPCS", theme="purple")
+        with self.assertRaises(ValueError):
+            card.png_path("BPCS", theme="purple")
 
     def test_usage_reports_do_not_access_typed_content(self):
         write_sessions(self.home, 20)

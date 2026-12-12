@@ -1,13 +1,13 @@
-"""Build Persona artwork, public cards, blank personal cards and a contact sheet.
+"""Build Orchestra Persona card design data, packaged PNGs, blank personal SVGs and contact sheets.
 
-Put Inter-Medium.ttf (Inter v4.1, extras/ttf) and BowlbyOne-Regular.ttf
-(Google Fonts commit 5df13fc147bd59c2bef2746ae1707fcfe058fd4e, ofl/bowlbyone)
-in FONT_DIR. See THIRD_PARTY_NOTICES for the sources. Install resvg 0.51.0,
-then run from the repository root:
+Pass either an Inter variable TTF (`--font path/to/inter-latin-variable.ttf`) or a directory
+with static `Inter-Regular.ttf`, `Inter-Medium.ttf`, and `Inter-Bold.ttf` (`--fonts FONT_DIR`),
+plus the Orchestra card kit directory (`--kit path/to/orchestra-instrument-cards`) containing
+`logos/`, `all-blue/`, and `all-white/`. See THIRD_PARTY_NOTICES for Inter license details.
 
-    uv run --no-project --python 3.12 --with pillow==12.0.0 --with fonttools==4.60.1 \
-      --with uharfbuzz==0.52.0 python -m scripts.make_persona_cards \
-      --fonts FONT_DIR --out OUTPUT_DIR --update-package
+    uv run --no-project --python 3.12 --with pillow==12.0.0 --with fonttools==4.60.1 \\
+      --with uharfbuzz==0.52.0 python -m scripts.make_persona_cards \\
+      --font INTER_VARIABLE_TTF --kit ORCHESTRA_KIT_DIR --out OUTPUT_DIR --update-package
 
 Omit --update-package to build only the files in OUTPUT_DIR.
 """
@@ -16,30 +16,45 @@ import argparse
 import hashlib
 import io
 import json
-import math
-import subprocess
 from importlib.metadata import version
 from pathlib import Path
 
 import uharfbuzz
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
 from PIL import Image
 
 from usagectl import persona_card as card
 
-FONTS = {
-    "body": ("Inter-Medium.ttf", "97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872"),
-    "display": ("BowlbyOne-Regular.ttf", "c46a806d7b51fd4987e5f0be449fe40a944cb407e43290ce1cdeed029a8cdc1d"),
-}
-COLORS = {
-    "BD": ("#FF5A36", "#FFE9C9", "#2B0620", "#3A0B2E", "#FFE3B3"),
-    "BP": ("#1F35C7", "#FFD84D", "#FFD84D", "#0B1458", "#F7A8D0"),
-    "ED": ("#17120F", "#FFD84D", "#FFD84D", "#4A2418", "#FFD84D"),
-    "EP": ("#C9F05A", "#12402B", "#12402B", "#12402B", "#FBFFE4"),
-}
 LEFT, RIGHT = 26, 374
 DESIGN_FILE = "persona-card-design.json"
+WEIGHTS = (("regular", 400, "Inter-Regular.ttf"),
+           ("medium", 500, "Inter-Medium.ttf"),
+           ("bold", 700, "Inter-Bold.ttf"))
+THEMES = {
+    "blue": {
+        "kit": "all-blue",
+        "background": "#19A9EB",
+        "text": "#FFFFFF",
+        "secondary_text": "#E6F5FD",
+        "disc": "#FFFFFF",
+        "logo": "white",
+    },
+    "white": {
+        "kit": "all-white",
+        "background": "#FFFFFF",
+        "text": "#13191D",
+        "secondary_text": "#5A646D",
+        "disc": "#19A9EB",
+        "logo": "full-color",
+        "edge": "#DDE1E7",
+    },
+}
+LOGO_FILES = {
+    "white": "orchestra-logo-white.svg",
+    "full-color": "orchestra-logo-full-color.svg",
+}
 
 
 class Font:
@@ -74,11 +89,11 @@ class Font:
     def width(self, text, size, tracking=0):
         return self.shape(text, size, tracking)[0]
 
-    def line(self, text, size, line_height, x, top, ink, *, right=False, tracking=0):
+    def line(self, text, size, line_height, x, top, fill, *, right=False, tracking=0):
         width, glyphs = self.shape(text, size, tracking)
         scale = size / self.units
         baseline = top + (line_height + (self.ascent + self.descent) * scale) / 2
-        return [self.key, round(scale, 8), round(x - width if right else x, 3), round(baseline, 3), ink, glyphs]
+        return [self.key, round(scale, 8), round(x - width if right else x, 3), round(baseline, 3), fill, glyphs]
 
     def wrap(self, text, size, tracking=0):
         lines = []
@@ -92,133 +107,136 @@ class Font:
         return lines
 
 
-def rgb(color):
-    return [int(color[index:index + 2], 16) for index in (1, 3, 5)]
+def load_fonts(variable_font, fonts_dir):
+    fonts = {}
+    if variable_font is not None:
+        raw_var = variable_font.read_bytes()
+        for key, weight, _ in WEIGHTS:
+            instance = instantiateVariableFont(TTFont(io.BytesIO(raw_var)), {"wght": weight, "opsz": 14}, inplace=False)
+            stream = io.BytesIO()
+            instance.save(stream)
+            fonts[key] = Font(key, stream.getvalue())
+    else:
+        for key, _, filename in WEIGHTS:
+            path = fonts_dir / filename
+            if not path.is_file():
+                raise SystemExit(f"Missing font: {path}")
+            fonts[key] = Font(key, path.read_bytes())
+    return fonts
 
 
-def shade(color, dark, light):
-    red, green, blue = rgb(color)
-    luminance = (30 * red + 59 * green + 11 * blue) / 25500
-    mix = (0, .06, .24, .52, 1)[min(int(5 * luminance), 4)]
-    return "#" + "".join(f"{round(near + (far - near) * mix):02X}" for near, far in zip(rgb(dark), rgb(light)))
+def logo_inner(path):
+    raw = path.read_text(encoding="utf-8").strip()
+    if "</title>" not in raw or not raw.endswith("</svg>"):
+        raise ValueError(f"Unexpected logo SVG structure: {path}")
+    return raw.split("</title>", 1)[1].rsplit("</svg>", 1)[0]
 
 
-def render(resvg, svg, width):
-    result = subprocess.run([resvg, "--width", str(width), "--skip-system-fonts", "--resources-dir", ".", "-", "-c"],
-                            input=svg.encode("utf-8"), capture_output=True, check=True)
-    if result.stderr:
-        raise SystemExit(result.stderr.decode("utf-8"))
-    with Image.open(io.BytesIO(result.stdout)) as image:
-        return image.convert("RGBA")
-
-
-def view_box(code, shapes, resvg):
-    art = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 600 500">{shapes}</svg>'
-    left, top, right, bottom = render(resvg, art, 1200).getbbox()
-    left, top, right, bottom = [edge / 2 - 100 for edge in (left, top, right, bottom)]
-    center_y, half_width, half_height = (136, 178, 150) if code == "BPFS" else (150, 160, 130)
-    half_width = max(half_width, math.ceil(max(200 - left, right - 200) + 2))
-    half_height = max(half_height, math.ceil(max(center_y - top, bottom - center_y) + 2))
-    return f"{200 - half_width} {center_y - half_height} {2 * half_width} {2 * half_height}"
-
-
-def layout_for(code, body, display, personal):
+def layout_for(code, regular, medium, bold, personal):
     name, tagline = card.TYPES[code]
-    _, title_ink, ink, _, _ = COLORS[code[:2]]
-    title_size = 4 * float(f"{min(17.5, 108 / max(5, *(len(word) for word in name.split())) * 1.02):.1f}")
-    title_lines = display.wrap(name.upper(), title_size, -.02)
-    tag_lines = body.wrap(tagline, 16.6)
+    name_words = name.split()
+    two_word = len(name_words) == 2
+    name_size = 52 if two_word else 64
+    tag_lines = regular.wrap(tagline, 15)
     if len(tag_lines) > 2:
         raise ValueError(f"Tagline does not fit: {tagline}")
-    title_height, tag_height = title_size * .9, 16.6 * 1.35
-    divider = 472.6 if personal else 507.2
-    tag_top = divider - (12.8 if personal else 14.4) - 2 * tag_height
-    title_top = tag_top - 12 - title_height * len(title_lines)
-    text = [display.line(line, title_size, title_height, LEFT, title_top + index * title_height, title_ink,
-                         tracking=-.02) for index, line in enumerate(title_lines)]
-    text.extend(body.line(line, 16.6, tag_height, LEFT, tag_top + index * tag_height, ink)
-                for index, line in enumerate(tag_lines))
     if personal:
-        for index, (left, right) in enumerate(card.SCALE_LABELS):
-            top = card.SCALE_TOP + index * card.SCALE_STEP - 7.92
-            text.extend((body.line(left, 13.2, 15.84, LEFT, top, ink),
-                         body.line(right, 13.2, 15.84, RIGHT, top, ink, right=True)))
+        art_height = 240 if two_word else 280
+        name_top = 304 if two_word else 344
+        tag_top = name_top + len(name_words) * name_size + 10
+        divider = 473.5
     else:
+        art_height = 256 if two_word else 288
+        name_top = 320 if two_word else 352
+        tag_top = name_top + len(name_words) * name_size + 10
+        divider = 514.5
+    text = [bold.line(word, name_size, name_size, LEFT, name_top + index * name_size, "text", tracking=-0.04)
+            for index, word in enumerate(name_words)]
+    text.extend(regular.line(line, 15, 21, LEFT, tag_top + index * 21, "secondary_text")
+                for index, line in enumerate(tag_lines))
+    if not personal:
         names = {letter: label for axis in card.AXES for letter, label in zip(axis[::2], axis[1::2])}
-        widths = [max(display.width(letter, 30.4), body.width(names[letter], 13.4)) for letter in code]
-        gap = (RIGHT - LEFT - sum(widths)) / 3
-        x = LEFT
-        for letter, width in zip(code, widths):
-            text.extend((display.line(letter, 30.4, 30.4, x, 521.2, ink),
-                         body.line(names[letter], 13.4, 16.75, x, 551.6, ink)))
-            x += width + gap
-    return {"art_height": round(title_top - 39.2, 3), "divider": divider, "text": text}
+        for index, letter in enumerate(code):
+            x = LEFT + 87 * index
+            text.extend((bold.line(letter, 24, 24, x, 527, "text", tracking=-0.02),
+                         medium.line(names[letter], 11, 14, x, 554, "secondary_text")))
+    return {"art_height": art_height, "divider": divider, "text": text}
 
 
-def write_png(image, path, background):
-    flat = Image.alpha_composite(Image.new("RGBA", image.size, background), image)
-    palette = flat.convert("RGB").quantize(colors=256)
+def optimize_png(source, destination):
+    with Image.open(source) as image:
+        palette = image.convert("RGB").quantize(colors=256)
     palette.info.clear()
-    palette.save(path, optimize=True)
+    palette.save(destination, optimize=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fonts", type=Path, required=True)
+    font_group = parser.add_mutually_exclusive_group(required=True)
+    font_group.add_argument("--font", type=Path, help="Inter variable TTF")
+    font_group.add_argument("--fonts", type=Path, help="Directory with Inter-{Regular,Medium,Bold}.ttf")
+    parser.add_argument("--kit", type=Path, required=True, help="Orchestra instrument cards kit directory")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--resvg", default="resvg")
     parser.add_argument("--update-package", action="store_true")
     args = parser.parse_args()
     for tool, pinned in (("pillow", "12.0.0"), ("fonttools", "4.60.1"), ("uharfbuzz", "0.52.0")):
         if version(tool) != pinned:
             parser.error(f"Use {tool} {pinned}")
-    if subprocess.check_output([args.resvg, "--version"], text=True).strip() != "0.51.0":
-        parser.error("Use resvg 0.51.0")
-    fonts = {}
-    for key, (filename, digest) in FONTS.items():
-        path = args.fonts / filename
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            parser.error(f"Missing or different font: {path}")
-        fonts[key] = Font(key, path.read_bytes())
 
-    art = json.loads((card.DATA / "persona-instruments.json").read_text(encoding="utf-8"))
-    design = {"types": {}, "families": {}, "glyphs": {key: font.paths for key, font in fonts.items()}}
-    body, display = fonts["body"], fonts["display"]
-    for prefix, (background, _, ink, dark, light) in COLORS.items():
-        colors = set(color for code, shapes in art.items() if code.startswith(prefix)
-                     for color in card.ART_COLOR.findall(card.artwork(shapes)))
-        design["families"][prefix] = [background, ink, {value: shade(value, dark, light) for value in sorted(colors)}]
+    fonts = load_fonts(args.font, args.fonts)
+    regular, medium, bold = fonts["regular"], fonts["medium"], fonts["bold"]
+    existing_design = json.loads((card.DATA / DESIGN_FILE).read_text(encoding="utf-8"))
+    kit_families = json.loads((args.kit / "all-blue" / "persona-card-families-orchestra.json").read_text(encoding="utf-8"))
+    logos = {name: logo_inner(args.kit / "logos" / filename) for name, filename in LOGO_FILES.items()}
+    themes = {name: {k: v for k, v in spec.items() if k != "kit"} for name, spec in THEMES.items()}
+
+    design = {
+        "types": {},
+        "families": kit_families["families"],
+        "themes": themes,
+        "logos": logos,
+        "glyphs": {key: font.paths for key, font in fonts.items()},
+    }
     for code in card.TYPES:
         family = card.FAMILIES[code[:2]]
-        ink = COLORS[code[:2]][2]
         design["types"][code] = {
-            "header": [body.line(family, 16, 19.2, LEFT, 24, ink), body.line(code, 16, 19.2, RIGHT, 24, ink, right=True)],
-            "share": layout_for(code, body, display, False), "personal": layout_for(code, body, display, True),
-            "view_box": view_box(code, card.artwork(art[code]), args.resvg),
+            "header": [medium.line(f"{family} · {code}", 13, 18, RIGHT, 24, "secondary_text", right=True)],
+            "share": layout_for(code, regular, medium, bold, False),
+            "personal": layout_for(code, regular, medium, bold, True),
+            "view_box": existing_design["types"][code]["view_box"],
         }
 
-    share, blank = args.out / "share", args.out / "personal-blank"
-    for directory in (share, blank):
-        directory.mkdir(parents=True, exist_ok=True)
-    sheet = Image.new("RGB", (1056, 1520), "#F3EFE5")
     digests = {}
-    for index, (code, (name, _)) in enumerate(card.TYPES.items()):
-        slug = name.lower().replace(" ", "-")
-        public = card.svg(code, personal=False, data=design)
-        (share / f"{slug}.svg").write_text(public, encoding="utf-8")
-        personal = card.svg(code, data=design)
-        (blank / f"{slug}.svg").write_text(personal, encoding="utf-8")
-        image = render(args.resvg, public, 2 * card.WIDTH)
-        png = share / f"{slug}.png"
-        write_png(image, png, COLORS[code[:2]][0])
-        thumb = image.resize((248, 366), Image.Resampling.LANCZOS)
-        sheet.paste(thumb, (8 + index % 4 * 264, 8 + index // 4 * 380), thumb)
-        digests[code] = {"share_svg": hashlib.sha256(public.encode()).hexdigest(),
-                         "personal_blank_svg": hashlib.sha256(personal.encode()).hexdigest(),
-                         "png": hashlib.sha256(png.read_bytes()).hexdigest()}
-        if args.update_package:
-            (card.DATA / "persona-cards" / f"{code}.png").write_bytes(png.read_bytes())
-    sheet.save(args.out / "contact-sheet.png", optimize=True)
+    for theme, spec in THEMES.items():
+        share = args.out / theme / "share"
+        blank = args.out / theme / "personal-blank"
+        for directory in (share, blank):
+            directory.mkdir(parents=True, exist_ok=True)
+        sheet = Image.new("RGB", (1056, 1520), "#F3EFE5")
+        theme_digests = {}
+        for index, (code, (name, _)) in enumerate(card.TYPES.items()):
+            slug = name.lower().replace(" ", "-")
+            public = card.svg(code, personal=False, data=design, theme=theme)
+            (share / f"{slug}.svg").write_text(public, encoding="utf-8")
+            personal = card.svg(code, data=design, theme=theme)
+            (blank / f"{slug}.svg").write_text(personal, encoding="utf-8")
+            png = share / f"{slug}.png"
+            optimize_png(args.kit / spec["kit"] / "png" / f"{code}.png", png)
+            with Image.open(png) as rendered:
+                thumb = rendered.convert("RGB").resize((248, 366), Image.Resampling.LANCZOS)
+            sheet.paste(thumb, (8 + index % 4 * 264, 8 + index // 4 * 380))
+            theme_digests[code] = {
+                "share_svg": hashlib.sha256(public.encode("utf-8")).hexdigest(),
+                "personal_blank_svg": hashlib.sha256(personal.encode("utf-8")).hexdigest(),
+                "png": hashlib.sha256(png.read_bytes()).hexdigest(),
+            }
+            if args.update_package:
+                target_dir = card.DATA / "persona-cards" if theme == card.DEFAULT_THEME else card.DATA / "persona-cards" / theme
+                target_dir.mkdir(parents=True, exist_ok=True)
+                (target_dir / f"{code}.png").write_bytes(png.read_bytes())
+        sheet.save(args.out / theme / "contact-sheet.png", optimize=True)
+        digests[theme] = theme_digests
+
     generated = json.dumps(design, separators=(",", ":")) + "\n"
     checksums = json.dumps(digests, indent=2) + "\n"
     (args.out / DESIGN_FILE).write_text(generated, encoding="utf-8")

@@ -26,11 +26,14 @@ PENDING_RECEIPT_GRACE_SECONDS = 600
 def add_parser(sub):
     parser = sub.add_parser("persona", help=words.CLI_HELP, description=words.DESCRIPTION.format(days=sessions.HISTORY_DAYS))
     parser.add_argument("--agent", choices=("claude", "codex"), help=words.AGENT_HELP)
+    parser.add_argument("--card-theme", choices=card.THEMES, default=None, help=words.CARD_THEME_HELP)
     actions = parser.add_subparsers(dest="action")
     actions.add_parser("notice", help=words.NOTICE_HELP)
-    actions.add_parser("finish", help=words.FINISH_HELP)
+    finish = actions.add_parser("finish", help=words.FINISH_HELP)
+    finish.add_argument("--card-theme", dest="action_card_theme", choices=card.THEMES, default=None, help=words.CARD_THEME_HELP)
     html_report = actions.add_parser("report", help=words.REPORT_HELP)
     html_report.add_argument("--html", required=True, type=Path, metavar="PATH", help=words.REPORT_HELP)
+    html_report.add_argument("--card-theme", dest="action_card_theme", choices=card.THEMES, default=None, help=words.CARD_THEME_HELP)
     share = actions.add_parser("share", help=words.SHARE_HELP)
     share.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     post = actions.add_parser("post", help=words.POST_HELP)
@@ -39,8 +42,10 @@ def add_parser(sub):
     post.add_argument("--image-only", action="store_true", help=words.IMAGE_HELP)
     post.add_argument("--published", help=words.PUBLISHED_HELP)
     post.add_argument("--linkedin-fallback", action="store_true", help=words.LINKEDIN_HELP)
+    post.add_argument("--card-theme", dest="action_card_theme", choices=card.THEMES, default=None, help=words.CARD_THEME_HELP)
     clipboard = actions.add_parser("copy-card", help=words.CLIPBOARD_HELP)
     clipboard.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
+    clipboard.add_argument("--card-theme", dest="action_card_theme", choices=card.THEMES, default=None, help=words.CARD_THEME_HELP)
     publish = actions.add_parser("publish", help=words.PUBLISH_HELP)
     publish.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     publish.add_argument("--name", default="")
@@ -152,11 +157,15 @@ def _notice(location, folders, agent=None):
     return "\n".join(notice) + "\n"
 
 
-def _show_result(location, out):
+def _theme(args):
+    return getattr(args, "action_card_theme", None) or getattr(args, "card_theme", None) or card.DEFAULT_THEME
+
+
+def _show_result(location, out, *, theme=card.DEFAULT_THEME):
     code, _, result = _card_result(location)
     out.write(report.plain(code, result["shares"], method=result["method"]))
     try:
-        _write(location / "card.png", card.png(code))
+        _write(location / "card.png", card.png(code, theme=theme))
     except (OSError, ValueError):
         out.write(words.PNG_MISSING + "\n")
     else:
@@ -323,7 +332,7 @@ def _unpublish(home, identifier, out):
     return 0
 
 
-def _post(location, args, out):
+def _post(location, args, out, *, theme=card.DEFAULT_THEME):
     code, scores, result = _card_result(location)
     link = None
     if args.published and not args.image_only:
@@ -336,10 +345,11 @@ def _post(location, args, out):
             raise ValueError(words.DIFFERENT_CARD)
     return social.open_editor(code, args.source, args.destination, location / "card.png", out,
                               scores=scores, image_only=args.image_only, share_link=link,
-                              linkedin_fallback=getattr(args, "linkedin_fallback", False), method=result["method"])
+                              linkedin_fallback=getattr(args, "linkedin_fallback", False), method=result["method"],
+                              theme=theme)
 
 
-def _terminal_followup(location, out, err, stdin):
+def _terminal_followup(location, out, err, stdin, *, theme=card.DEFAULT_THEME):
     code, _, _ = _card_result(location)
     question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
     choice = _choice(stdin, err, question, words.PUBLISH_OPTIONS, note=words.PUBLISH_NOTE,
@@ -366,7 +376,7 @@ def _terminal_followup(location, out, err, stdin):
     destination = {0: "x", 1: "linkedin"}.get(choice)
     if destination:
         options = SimpleNamespace(source="local", destination=destination, image_only=False, published=identifier)
-        return _post(location, options, out)
+        return _post(location, options, out, theme=theme)
     return 0
 
 
@@ -391,7 +401,7 @@ def _midturn_percentage(rows):
     return card.percentages([(stepped_in, paired)])[0]
 
 
-def _collect(location, home, env, now, out, err):
+def _collect(location, home, env, now, out, err, *, theme=card.DEFAULT_THEME):
     for filename in ("card.svg", "card.png", "card.json", "scores.json", "status.txt"):
         (location / filename).unlink(missing_ok=True)
     progress = report.Progress(err)
@@ -410,10 +420,10 @@ def _collect(location, home, env, now, out, err):
     else:
         scores = card.percentages(shares)
         code = card.type_for(scores)
-        _write(location / "card.svg", card.svg(code, scores=scores, method=card.METHOD))
+        _write(location / "card.svg", card.svg(code, scores=scores, method=card.METHOD, theme=theme))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
                                       "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows)})
-        return _show_result(location, out)
+        return _show_result(location, out, theme=theme)
     folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
     err.write(message + "\n" + words.READ_FOLDERS.format(folders=", ".join(
         _path_text(path, home) for path in folders)) + "\n" + words.MORE_FOLDERS + "\n")
@@ -425,6 +435,7 @@ def run(args, now, out, err, env, stdin):
     action = args.action
     home = Path(env.get("HOME") or str(Path.home())).absolute()
     agent = args.agent
+    theme = _theme(args)
     root = home / ".usagectl-persona"
     location = root / (args.source if action in ("share", "post", "publish", "copy-card") else agent or "local")
     try:
@@ -433,17 +444,17 @@ def run(args, now, out, err, env, stdin):
             return 0
         if action == "report":
             code, _, result = _card_result(location)
-            _write(args.html, report.html(code, result["shares"], method=result["method"]))
+            _write(args.html, report.html(code, result["shares"], method=result["method"], theme=theme))
             out.write(words.HTML_SAVED.format(path=args.html) + "\n")
             return 0
         _remove_legacy_runs(root)
         if action == "share":
             return _share(location, stdin, out, err)
         if action == "post":
-            return _post(location, args, out)
+            return _post(location, args, out, theme=theme)
         if action == "copy-card":
             code, _, _ = _card_result(location)
-            social.local_card(code, out)
+            social.local_card(code, out, theme=theme)
             return 0
         if action == "publish":
             _publish_card(location, args, out, err, stdin)
@@ -452,9 +463,9 @@ def run(args, now, out, err, env, stdin):
             return _unpublish(home, args.publication_id, out)
         with _run_lock(location):
             if action == "finish":
-                return _show_result(location, out)
-            status = _collect(location, home, env, now, out, err)
-        return _terminal_followup(location, out, err, stdin) if status == 0 and not agent and stdin.isatty() else status
+                return _show_result(location, out, theme=theme)
+            status = _collect(location, home, env, now, out, err, theme=theme)
+        return _terminal_followup(location, out, err, stdin, theme=theme) if status == 0 and not agent and stdin.isatty() else status
     except (OSError, KeyError, TypeError, json.JSONDecodeError):
         err.write(words.LOCAL_DATA_ERROR + "\n")
         return 1

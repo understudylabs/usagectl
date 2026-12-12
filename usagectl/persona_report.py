@@ -125,7 +125,7 @@ def plain(code, shares, *, method=None, limits=None):
     return body + words.REPORT_INTEGRITY.format(version=__version__, digest=digest) + "\n"
 
 
-def html(code, shares, *, method=None, limits=None):
+def html(code, shares, *, method=None, limits=None, theme=card.DEFAULT_THEME):
     name, description = card.TYPES[code]
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
@@ -178,6 +178,6 @@ figure>svg{{display:block;height:auto;width:100%;max-width:400px;margin-inline:a
 <main><article><p class="eyebrow">{escape(family)} <span>{code}</span></p>
 <h1>{escape(words.INSTRUMENT_NAME.format(name=name))}</h1><p class="description">{escape(description)}</p>
 <ul>{''.join(cards)}</ul><footer>{escape(summary(shares))}</footer></article>
-<figure>{card.svg(code, personal=False)}</figure></main>
+<figure>{card.svg(code, personal=False, theme=theme)}</figure></main>
 </html>
 '''

@@ -66,12 +66,12 @@ def editor_url(destination, text, link=None, *, linkedin_fallback=False):
     raise ValueError(words.INVALID_DESTINATION)
 
 
-def copy_png(code):
+def copy_png(code, *, theme=card.DEFAULT_THEME):
     if sys.platform != "darwin":
         raise ValueError(words.CLIPBOARD_MAC)
     # The saved result can be replaced or symlinked. Copy only the packaged asset
     # into a new private directory and never read the saved PNG for the clipboard.
-    asset = card.png(code)
+    asset = card.png(code, theme=theme)
     with tempfile.TemporaryDirectory(prefix="usagectl-card-") as directory:
         path = Path(directory) / "card.png"
         path.touch(mode=0o600)
@@ -81,26 +81,26 @@ def copy_png(code):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def local_card(code, out):
+def local_card(code, out, *, theme=card.DEFAULT_THEME):
     if sys.platform == "darwin":
-        copy_png(code)
+        copy_png(code, theme=theme)
         out.write(words.STANDARD_COPIED + "\n")
     else:
-        out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code)) + "\n")
+        out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code, theme=theme)) + "\n")
 
 
 def open_editor(code, source, destination, png_path, out, *, scores=None, image_only=False, share_link=None,
-                linkedin_fallback=False, method=card.METHOD):
+                linkedin_fallback=False, method=card.METHOD, theme=card.DEFAULT_THEME):
     text = post_text(code, None if image_only else destination)
     if image_only:
-        local_card(code, out)
+        local_card(code, out, theme=theme)
         out.write(text + "\n" + words.NO_BROWSER + "\n")
         return 0
     link = share_link or share_url(code, source, scores, method=method)
     attach_image = False
     if destination == "x" and sys.platform == "darwin":
         try:
-            copy_png(code)
+            copy_png(code, theme=theme)
         except (OSError, ValueError, subprocess.CalledProcessError):
             pass
         else:
@@ -122,7 +122,7 @@ def open_editor(code, source, destination, png_path, out, *, scores=None, image_
     if attach_image:
         out.write(words.EDITOR_PNG_COPIED + "\n")
     elif destination == "x":
-        out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code)) + "\n")
+        out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code, theme=theme)) + "\n")
     out.write(words.EDITOR_NOTE + "\n")
     if destination == "linkedin":
         out.write(words.LINKEDIN_TAG_NOTE + "\n")
