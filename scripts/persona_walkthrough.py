@@ -24,8 +24,7 @@ def walkthrough(html_path=None):
     url = "https://instruments.example/dem01"
     read_result = words.READ_RESULT.format(logs=60, seconds=2)
     progress = [words.STEP_COMPLETE.format(step=words.READ_STEP, result=read_result), *(
-        words.STEP_COMPLETE.format(step=step, result=card.axis_result(index, scores[index]))
-        for index, step in enumerate(words.AXIS_STEPS))]
+        words.STEP_COMPLETE.format(step=step, result=words.AXIS_COMPLETE) for step in words.AXIS_STEPS)]
     terminal_question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
     lines = [words.WALKTHROUGH_INTRO, words.START, words.WALKTHROUGH_SCAN, *progress, words.WALKTHROUGH_ORCA,
              "", "```", report.plain(code, shares, 2, method=card.METHOD).rstrip("\n"), "```", words.WALKTHROUGH_PNG,

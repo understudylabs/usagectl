@@ -35,12 +35,14 @@ class PersonaReportTest(unittest.TestCase):
         shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
         output = report.plain("EPFM", shares, 6, method=card.METHOD)
         blocks = output.split("\n\n")[2:6]
-        expected = (("More of an Explorer than most developers", "You changed code in 35% of your sessions.", 7, 11),
-                    ("Leaning Pair, close to most developers", "20% of your sessions were a single request handed over.", 4, 5),
-                    ("More of a Free spirit than most developers", "You stepped in during 13% of your multi-message sessions.", 3, 7),
-                    ("Leaning Marathoner, close to most developers", "60% of your sessions ran long.", 12, 11))
+        expected = (
+            ("More of an Explorer than most developers", "You changed code in 35% of your sessions with tools (14 of 40).", 7, 11),
+            ("Leaning Pair, close to most developers", "20% of your sessions were a single request handed over (8 of 40).", 4, 5),
+            ("More of a Free spirit than most developers", "You stepped in during 13% of your multi-message sessions (4 of 32).", 3, 7),
+            ("Leaning Marathoner, close to most developers", "60% of your sessions ran long (24 of 40).", 12, 11),
+        )
         for index, (block, (verdict, sentence, dot, tick)) in enumerate(zip(blocks, expected)):
-            headline, detail, scale, count = block.splitlines()
+            headline, detail, scale = block.splitlines()
             self.assertEqual(headline.strip(), verdict)
             self.assertEqual(detail.strip(), f"{sentence} A typical developer: {card.REFERENCE_LINES[index]}%.")
             bar = re.search(r"[─┼●]+", scale)[0]
@@ -50,13 +52,11 @@ class PersonaReportTest(unittest.TestCase):
             left, right = card.SCALE_LABELS[index]
             self.assertTrue(scale.strip().startswith(left))
             self.assertTrue(scale.endswith(right))
-            self.assertTrue(count.strip().startswith(f"{shares[index][0]} of {shares[index][1]} "))
-        self.assertTrue(blocks[0].endswith("14 of 40 sessions with tool calls"))
         self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", output)
 
     def test_plain_text_shows_tick_below_dot_when_both_land_in_the_same_cell(self):
         output = report.plain("BDFM", [[22, 40], [10, 40], [2, 32], [24, 40]], 3, method=card.METHOD)
-        verdict, _, bar, marker, _ = output.split("\n\n")[2].splitlines()
+        verdict, _, bar, marker = output.split("\n\n")[2].splitlines()
         self.assertEqual(verdict.strip(), "Leaning Builder, close to most developers")
         self.assertEqual(bar.index("●"), marker.index("┼"))
 
@@ -64,9 +64,13 @@ class PersonaReportTest(unittest.TestCase):
         shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
         page = report.html("EPFM", shares, 6, method=card.METHOD)
         self.assertIn('<strong>More of an Explorer than most developers</strong>'
-                      '<p>You changed code in 35% of your sessions. '
+                      '<p>You changed code in 35% of your sessions with tools (14 of 40). '
                       '<span class="reference">A typical developer: 55%.</span></p>', page)
-        self.assertIn('<small>14 of 40 sessions with tool calls</small>', page)
+        for sentence in ("20% of your sessions were a single request handed over (8 of 40).",
+                         "You stepped in during 13% of your multi-message sessions (4 of 32).",
+                         "60% of your sessions ran long (24 of 40)."):
+            self.assertIn(f"<p>{sentence} ", page)
+        self.assertNotIn("<small>", page)
         self.assertEqual(re.findall(r'--line:(\d+)%;?', page), ["55", "25", "35", "55"])
         self.assertEqual(re.findall(r'<i style="left:(\d+)%"', page), ["35", "20", "13", "60"])
         for rendered in (report.html, report.plain):
@@ -130,6 +134,10 @@ class PersonaReportTest(unittest.TestCase):
         before, after = output.split(words.WALKTHROUGH_TURN_END, 1)
         self.assertTrue(before.rstrip().endswith(words.PUBLISH_INVITATION))
         self.assertIn(f"persona {__version__} · report ", before)
+        progress = before.split("```", 1)[0]
+        for question in words.AXIS_STEPS:
+            self.assertIn(f"{question:<34}✓\n", progress)
+        self.assertNotIn("→", progress)
         self.assertNotIn(words.PUBLISH_QUESTION, before)
         self.assertIn(words.PUBLISH_QUESTION, after)
         self.assertIn("You're the Flute (EPFM). Publish your card?", after)

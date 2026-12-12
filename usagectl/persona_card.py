@@ -61,12 +61,6 @@ def _side(index, score, line):
     return right if score >= line else left
 
 
-def axis_result(index, score):
-    if score is None:
-        return words.NOT_MEASURABLE
-    return words.AXIS_RESULT.format(side=_side(index, score, REFERENCE_LINES[index]))
-
-
 def axis_verdict(index, score, line, method):
     if score is None:
         return words.NOT_MEASURABLE
@@ -79,11 +73,14 @@ def axis_verdict(index, score, line, method):
     return template.format(side=side)
 
 
-def share_detail(index, score, line, method):
+def share_detail(index, score, line, method, *, counts=None):
     if score is None:
         return ()
     reference = words.AXIS_TYPICAL if method == METHOD else words.AXIS_LINE
-    return words.AXIS_SHARES[index].format(percent=score), reference.format(line=line)
+    sample = "" if counts is None else words.AXIS_COUNT.format(count=counts[0], total=counts[1])
+    share = words.AXIS_SHARES[index].format(percent=score, sample=sample,
+                                           tools=words.AXIS_WITH_TOOLS if counts is not None else "")
+    return share, reference.format(line=line)
 
 
 def score_lines(scores, *, method=None, lines=REFERENCE_LINES):

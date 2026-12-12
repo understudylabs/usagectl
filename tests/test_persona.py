@@ -175,14 +175,8 @@ class PersonaTest(unittest.TestCase):
             self.assertIn("PNG:", output)
             self.assertNotIn("\r", err)
             lines = err.splitlines()
-            expected = [(words.READ_STEP, r"20 logs \(\d+ s\)"),
-                        (words.AXIS_STEPS[0], "→ Builder"),
-                        (words.AXIS_STEPS[1], "→ Pair"),
-                        (words.AXIS_STEPS[2], "→ Controller"),
-                        (words.AXIS_STEPS[3], "→ Sprinter")]
-            self.assertEqual(len(lines), len(expected))
-            for line, (step, detail) in zip(lines, expected):
-                self.assertRegex(line, re.escape(f"{step:<34}") + detail + "$")
+            self.assertRegex(lines[0], re.escape(f"{words.READ_STEP:<34}") + r"20 logs \(\d+ s\)$")
+            self.assertEqual(lines[1:], [f"{question:<34}✓" for question in words.AXIS_STEPS])
             self.assertFalse((self.location.parent / (host or "local") / "consent.json").exists())
 
     def test_terminal_progress_uses_a_single_live_bar_and_five_completed_lines(self):
@@ -193,6 +187,8 @@ class PersonaTest(unittest.TestCase):
         self.assertRegex(err, r"\[####################\] 20/20 log files")
         self.assertEqual(err.count("\n"), 5)
         self.assertIn("\r", err)
+        completed = [line.rsplit("\r", 1)[-1].rstrip() for line in err.split("\n")[:-1]]
+        self.assertEqual(completed[1:], [f"{question:<34}✓" for question in words.AXIS_STEPS])
 
     def test_twenty_typed_sessions_are_required(self):
         write_sessions(self.home, 19)
@@ -228,9 +224,10 @@ class PersonaTest(unittest.TestCase):
                 report_body, _ = out.split("\npersona ", 1)
                 outputs.append(re.sub(r"in \d+ s\.", "in N s.", report_body))
         self.assertEqual(outputs, [outputs[0]] * 3)
-        for text in ("The Violin · BPCS · Strings", "You changed code in 100% of your sessions.",
-                     "0% of your sessions were a single request handed over.",
-                     "You stepped in during 100% of your multi-message sessions.", "0% of your sessions ran long."):
+        for text in ("The Violin · BPCS · Strings", "You changed code in 100% of your sessions with tools (180 of 180).",
+                     "0% of your sessions were a single request handed over (0 of 180).",
+                     "You stepped in during 100% of your multi-message sessions (180 of 180).",
+                     "0% of your sessions ran long (0 of 180)."):
             self.assertIn(text, outputs[0])
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
@@ -256,9 +253,8 @@ class PersonaTest(unittest.TestCase):
             self.assertEqual(self.command("report", "--html", str(path), agent="claude"), (0, f"HTML: {path}\n", ""))
         page = path.read_text(encoding="utf-8")
         self.assertIn("<h1>The Violin</h1>", page)
-        self.assertIn("You changed code in 100% of your sessions.", page)
+        self.assertIn("You changed code in 100% of your sessions with tools (20 of 20).", page)
         self.assertIn("A typical developer: 55%.", page)
-        self.assertIn("20 of 20 sessions with tool calls", page)
         self.assertIn("<figure><svg", page)
         self.assertEqual(page.count('class="track"'), 4)
         self.assertIn("default-src 'none'", page)

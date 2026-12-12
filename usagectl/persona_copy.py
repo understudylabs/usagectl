@@ -67,19 +67,19 @@ READ_STEP = "Reading your sessions…"
 READING = "[{bar}] {done:,}/{total:,} log files · {seconds:d} s"
 READ_RESULT = "{logs:,} logs ({seconds:d} s)"
 AXIS_STEPS = ("Explorer or Builder?", "Pair or Delegator?", "Free spirit or Controller?", "Sprinter or Marathoner?")
-AXIS_RESULT = "→ {side}"
+AXIS_COMPLETE = "✓"
 STEP_PROGRESS = "{step:<34}{progress} {spinner}"
 STEP_COMPLETE = "{step:<34}{result}"
 TITLE = "The {name} · {code} · {family}"
 INSTRUMENT_NAME = "The {name}"
 AXIS_SHARES = (
-    "You changed code in {percent}% of your sessions.",
-    "{percent}% of your sessions were a single request handed over.",
-    "You stepped in during {percent}% of your multi-message sessions.",
-    "{percent}% of your sessions ran long.",
+    "You changed code in {percent}% of your sessions{tools}{sample}.",
+    "{percent}% of your sessions were a single request handed over{sample}.",
+    "You stepped in during {percent}% of your multi-message sessions{sample}.",
+    "{percent}% of your sessions ran long{sample}.",
 )
-AXIS_SAMPLES = ("sessions with tool calls", "sessions", "multi-message sessions", "sessions")
-AXIS_COUNT = "{count} of {total} {sample}"
+AXIS_WITH_TOOLS = " with tools"
+AXIS_COUNT = " ({count} of {total})"
 AXIS_VERDICT = "More of {article} {side} than most developers"
 AXIS_NEAR_VERDICT = "Leaning {side}, close to most developers"
 AXIS_LINE_VERDICT = "{side} side of the line"

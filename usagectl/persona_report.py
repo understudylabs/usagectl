@@ -69,7 +69,7 @@ class Progress:
         if self.live:
             self._live(step, "")
         share = card.axis_share(index, labels)
-        self.complete(step, card.axis_result(index, card.percentages([share])[0]))
+        self.complete(step, words.AXIS_COMPLETE)
         return share
 
 
@@ -79,12 +79,10 @@ DRAWINGS = {code: "\n".join(lines) for code, lines in json.loads(
 
 
 def axes(shares, limits, method):
-    for index, ((count, total), score, (left, right), limit) in enumerate(zip(
+    for index, (counts, score, (left, right), limit) in enumerate(zip(
             shares, card.percentages(shares), card.SCALE_LABELS, limits)):
-        sample = "" if score is None else words.AXIS_COUNT.format(count=count, total=total,
-                                                                 sample=words.AXIS_SAMPLES[index])
-        detail = card.share_detail(index, score, limit, method)
-        yield left, right, score, limit, card.axis_verdict(index, score, limit, method), detail, sample
+        detail = card.share_detail(index, score, limit, method, counts=counts)
+        yield left, right, score, limit, card.axis_verdict(index, score, limit, method), detail
 
 
 def summary(shares, seconds):
@@ -97,7 +95,7 @@ def plain(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
     title = words.TITLE.format(name=name, code=code, family=card.FAMILIES[code[:2]])
     lines = [DRAWINGS[code], "", f"  {title}", f"  {description}"]
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
-    for left, right, score, limit, verdict, detail, sample in axes(shares, limits, method):
+    for left, right, score, limit, verdict, detail in axes(shares, limits, method):
         lines.extend(("", f"  {verdict}"))
         if detail:
             lines.append("    " + " ".join(detail))
@@ -110,8 +108,6 @@ def plain(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
         lines.append(f"  {left:>{label_width}} {''.join(bar)} {right}")
         if dot == tick:
             lines.append(" " * (label_width + 3 + tick) + "┼")
-        if sample:
-            lines.append(f"    {sample}")
     lines.extend(("", "  " + summary(shares, seconds)))
     body = "\n".join(lines) + "\n"
     digest = sha256(body.encode("utf-8")).hexdigest()[:6]
@@ -123,13 +119,12 @@ def html(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
     cards = []
-    for left, right, score, limit, verdict, detail, sample in axes(shares, limits, method):
+    for left, right, score, limit, verdict, detail in axes(shares, limits, method):
         dot = "" if score is None else f'<i style="left:{score}%"></i>'
         sentence = f'<p>{escape(detail[0])} <span class="reference">{escape(detail[1])}</span></p>' if detail else ""
-        count = f'<small>{escape(sample)}</small>' if sample else ""
         cards.append(f'<li><strong>{escape(verdict)}</strong>{sentence}<div class="scale" aria-hidden="true">'
                      f'<span>{escape(left)}</span><div class="track" style="--line:{limit}%">{dot}</div>'
-                     f'<span>{escape(right)}</span></div>{count}</li>')
+                     f'<span>{escape(right)}</span></div></li>')
     return f'''<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -145,10 +140,10 @@ main{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.76fr);align-ite
 .eyebrow{{display:flex;gap:12px;align-items:center;color:var(--accent-ink,var(--accent));font:600 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em;margin:0}}
 .eyebrow span{{border:1px solid var(--border,var(--rule));border-radius:7px;padding:4px 7px}}
 h1{{font-size:clamp(34px,7vw,72px);letter-spacing:-.06em;line-height:1.02;margin:13px 0 12px}}
-.description,small,footer{{color:var(--muted-foreground,var(--muted))}} .description{{margin:0 0 22px}}
+.description,footer{{color:var(--muted-foreground,var(--muted))}} .description{{margin:0 0 22px}}
 ul{{list-style:none;margin:0;padding:0;border-top:1px solid var(--border,var(--rule))}}
 li{{padding:9px 0 10px;border-bottom:1px solid var(--border,var(--rule))}}
-li strong{{font-size:14px}} li p{{font-size:13px;margin:2px 0}} small{{font-size:12px}}
+li strong{{font-size:14px}} li p{{font-size:13px;margin:2px 0}}
 .reference{{display:inline-block}}
 .scale{{display:grid;grid-template-columns:75px 1fr 75px;align-items:center;gap:10px;font:11px ui-monospace,monospace;margin:7px 0 3px}}
 .scale span:last-child{{text-align:right}} .track{{position:relative;height:4px;background:var(--secondary,var(--track));border-radius:4px}}
