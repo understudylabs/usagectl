@@ -9,7 +9,7 @@ import sys
 from collections import Counter, deque
 from pathlib import Path
 
-from . import persona_cache, persona_links as links
+from . import persona_cache, persona_copy as words, persona_links as links
 from .attribution import ACTIVE_GAP_S, Origins, tilde
 from .harnesses import claude_code, codex
 from .traces import Call, parse_ts
@@ -845,36 +845,45 @@ def _parse_worker(candidate):
     return _parse(candidate, *_worker_args)
 
 
-def _parse_files(candidates, home, now, reader, workers, err=None):
+def _parse_files(candidates, home, now, reader, workers, err=None, *, progress=None, offset=0):
     if workers is None:
         workers = min(os.cpu_count() or 1, 8) if sum(job[3] for job in candidates) >= 64 * 1024**2 else 1
     if workers <= 1 or len(candidates) <= 1:
         origins = Origins(str(home), orca_db="")
-        return [_parse(job, origins, now, reader) for job in candidates]
+        results = []
+        for job in candidates:
+            results.append(_parse(job, origins, now, reader))
+            if progress is not None:
+                progress.update(offset + len(results))
+        return results
     try:
         from concurrent.futures.process import BrokenProcessPool, ProcessPoolExecutor
     except ImportError:
-        return _parse_files(candidates, home, now, reader, 1)
+        return _parse_files(candidates, home, now, reader, 1, progress=progress, offset=offset)
     order = sorted(range(len(candidates)), key=lambda index: -candidates[index][3])
     results = [None] * len(order)
     try:
         with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
                                  initargs=(str(home), now, reader)) as pool:
             jobs = (candidates[index] for index in order)
-            for index, result in zip(order, pool.map(_parse_worker, jobs, chunksize=4)):
+            for count, (index, result) in enumerate(zip(order, pool.map(_parse_worker, jobs, chunksize=4)), 1):
                 results[index] = result
+                if progress is not None:
+                    progress.update(offset + count)
     except BrokenProcessPool:
-        print("Persona’s parallel parser stopped unexpectedly; retrying serially.",
+        if progress is not None:
+            progress.end_line()
+        print(words.PARALLEL_FALLBACK,
               file=sys.stderr if err is None else err, flush=True)
-        return _parse_files(candidates, home, now, reader, 1)
+        return _parse_files(candidates, home, now, reader, 1, progress=progress, offset=offset)
     except OSError:
-        return _parse_files(candidates, home, now, reader, 1)
+        return _parse_files(candidates, home, now, reader, 1, progress=progress, offset=offset)
     return results
 
 
-def _summaries(candidates, home, now, reader, workers, cache_path, err):
+def _summaries(candidates, home, now, reader, workers, cache_path, err, progress):
     if cache_path is None:
-        return _parse_files(candidates, home, now, reader, workers, err)
+        return _parse_files(candidates, home, now, reader, workers, err, progress=progress)
     previous = persona_cache.load(cache_path)
     entries, missing, pending, summaries = {}, [], [], {}
     for job in candidates:
@@ -889,7 +898,11 @@ def _summaries(candidates, home, now, reader, workers, cache_path, err):
         else:
             missing.append(job)
             pending.append((key, signature))
-    for (key, signature), summary in zip(pending, _parse_files(missing, home, now, reader, workers, err)):
+    offset = len(entries)
+    if progress is not None:
+        progress.update(offset)
+    parsed = _parse_files(missing, home, now, reader, workers, err, progress=progress, offset=offset)
+    for (key, signature), summary in zip(pending, parsed):
         summaries[key] = summary
         if summary is not None:
             entries[key] = signature, summary
@@ -898,14 +911,16 @@ def _summaries(candidates, home, now, reader, workers, cache_path, err):
     return (summaries[harness + ":" + path] for path, harness, *_ in candidates)
 
 
-def collect(home, env, now, *, workers=None, cache_path=None, err=None):
+def collect(home, env, now, *, workers=None, cache_path=None, err=None, progress=None):
     cutoff = now - HISTORY_DAYS * 86400
     stats = Counter()
     found, records = {}, {}
     reader = codex.zstd_reader()
     orca = Origins(str(home)).orca
     candidates = list(_candidates(home, env, cutoff, stats))
-    for summary in _summaries(candidates, home, now, reader, workers, cache_path, err):
+    if progress is not None:
+        progress.start(len(candidates))
+    for summary in _summaries(candidates, home, now, reader, workers, cache_path, err, progress):
         if summary is None:
             stats["unreadable"] += 1
             continue

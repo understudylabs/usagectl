@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from . import persona_copy as words
+
 DATA = Path(__file__).parent / "data"
 METHOD = "instrument-local-v3"
 AXES = (("B", "Builder", "E", "Explorer"), ("D", "Delegator", "P", "Pair"),
@@ -12,24 +14,7 @@ AXES = (("B", "Builder", "E", "Explorer"), ("D", "Delegator", "P", "Pair"),
 # Use rounded reference group medians and revise the cutoffs as the group grows.
 REFERENCE_LINES = (55, 25, 35, 55)
 WIDTH, HEIGHT = 400, 590
-TYPES = {
-    "BDCS": ("Snare Drum", "Sets a crisp, steady beat and keeps every agent marching in step."),
-    "BDCM": ("Piano", "Holds the whole score in mind and plays every part with care."),
-    "BDFS": ("Bongos", "Light hands and quick rhythms: tosses out ideas and keeps the groove."),
-    "BDFM": ("Drum Kit", "Four limbs, many agents, one long groove that never drops a beat."),
-    "BPCS": ("Violin", "Close to the work, small precise strokes, every note placed by hand."),
-    "BPCM": ("Cello", "Long, patient bows with the agent until the tone is exactly right."),
-    "BPFS": ("Electric Guitar", "Fast riffs and quick takes: ships the track, then on to the next."),
-    "BPFM": ("Bass Guitar", "Locks in with the agent and holds the groove steady for hours."),
-    "EDCS": ("Trombone", "Slides through the options until it lands on exactly the right note."),
-    "EDCM": ("French Horn", "Long, careful investigations with a warm tone and a steady method."),
-    "EDFS": ("Trumpet", "Sends out a bright, quick call and acts on what comes back."),
-    "EDFM": ("Tuba", "Big, deep explorations that carry far and give everyone solid ground."),
-    "EPCS": ("Saxophone", "Trades phrases with the agent, call and response, until the idea sings."),
-    "EPCM": ("Clarinet", "Long, thoughtful lines that turn hard questions into real understanding."),
-    "EPFS": ("Harmonica", "Pocket-sized questions and quick bursts of ideas, wherever curiosity strikes."),
-    "EPFM": ("Flute", "Long, airy lines that wander freely and give big ideas room to grow."),
-}
+TYPES = words.INSTRUMENTS
 FAMILIES = {"BD": "Percussion", "BP": "Strings", "ED": "Brass", "EP": "Woodwinds"}
 SCALE_LABELS = tuple((axis[3], axis[1]) for axis in AXES)
 SCALE_LEFT, SCALE_RIGHT = 114, 286
@@ -39,12 +24,18 @@ ART_SHADOW = re.compile(r'<ellipse cx="200" cy="262"[^>]*/>')
 
 
 def shares(labels):
-    counts = [[0, 0] for _ in AXES]
+    labels = tuple(labels)
+    return [axis_share(index, labels) for index in range(len(AXES))]
+
+
+def axis_share(index, labels):
+    positive, _, negative, _ = AXES[index]
+    count, total = 0, 0
     for label in labels:
-        for (first, _, second, _), letter, pair in zip(AXES, label, counts):
-            pair[0] += letter == first
-            pair[1] += letter in (first, second)
-    return counts
+        letter = label[index]
+        count += letter == positive
+        total += letter in (positive, negative)
+    return [count, total]
 
 
 def percentages(shares):
@@ -60,19 +51,19 @@ def validate_scores(scores):
     if len(scores) != 4 or any(value is None and index != 2 or value is not None and
                              (type(value) is not int or not 0 <= value <= 100)
                              for index, value in enumerate(scores)):
-        raise ValueError("Scores must be four integers from 0 to 100; only Controller may be null.")
+        raise ValueError(words.INVALID_SCORES)
     return scores
 
 
 def score_display(index, share):
     if share is None:
-        return "Controller: not enough to measure"
+        return f"{AXES[index][1]}: {words.NOT_MEASURABLE}"
     line = REFERENCE_LINES[index]
     right = share >= line
     distance, span = (share - line, 100 - line) if right else (line - share, line)
     strength = 50 + (100 * distance + span) // (2 * span)
     side = AXES[index][1 if right else 3]
-    return f"{side} {strength}%" + (" (close call)" if strength < 55 else "")
+    return words.STRENGTH.format(side=side, strength=strength) + (words.CLOSE_CALL if strength < 55 else "")
 
 
 def score_lines(scores):
@@ -96,10 +87,13 @@ def _outline(lines, glyphs):
     return "".join(groups)
 
 
-def _scale_x(index, score):
+def scale_position(index, score):
     line = REFERENCE_LINES[index]
-    position = .5 * score / line if score < line else .5 + .5 * (score - line) / (100 - line)
-    return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * position
+    return .5 * score / line if score < line else .5 + .5 * (score - line) / (100 - line)
+
+
+def _scale_x(index, score):
+    return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * scale_position(index, score)
 
 
 def _scales(scores, ink):
@@ -111,7 +105,7 @@ def _scales(scores, ink):
             f'<circle cx="{_scale_x(index, score):g}" cy="{row:g}" r="4.5" fill="{ink}"/>')
         left, right = SCALE_LABELS[index]
         caption = score_display(index, score) if score is not None or any(s is not None for s in scores) else ""
-        rule = caption if score is None and caption else f"{right} from {line}% of sessions"
+        rule = caption if score is None and caption else words.SCALE_RULE.format(right=right, line=line)
         rows.append(f'<g id="scale-{index + 1}">'
                     f'<title>{html.escape(rule)}</title>'
                     f'<text x="26" y="{row + 3:g}" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{left}</text>'
@@ -139,9 +133,10 @@ def svg(code, *, scores=None, personal=True, data=None):
     if personal:
         scores = (None,) * len(AXES) if scores is None else scores
         footer = _scales(scores, ink)
-        description += " Scales: " + "; ".join(f"{left} to {right}" for left, right in SCALE_LABELS) + "."
+        description += words.SCALES_DESCRIPTION.format(scales="; ".join(
+            words.SCALE_DESCRIPTION.format(left=left, right=right) for left, right in SCALE_LABELS))
         if scores[2] is None and any(score is not None for score in scores):
-            description += " No Controller or Free spirit evidence."
+            description += words.NO_CONTROLLER_EVIDENCE
     text = layout['text'][:-8] if personal else layout['text']
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img">
 <title>{name} — {code}</title>
@@ -157,10 +152,10 @@ def svg(code, *, scores=None, personal=True, data=None):
 
 def png_path(code):
     if code not in TYPES:
-        raise ValueError("Invalid instrument type")
+        raise ValueError(words.INVALID_INSTRUMENT)
     path = DATA / "persona-cards" / f"{code}.png"
     if path.is_symlink() or path.parent.is_symlink() or DATA.is_symlink():
-        raise ValueError("The standard card asset must not be a symbolic link.")
+        raise ValueError(words.PNG_SYMLINK)
     return path
 
 

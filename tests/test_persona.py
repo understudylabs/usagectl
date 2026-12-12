@@ -21,7 +21,10 @@ from xml.etree import ElementTree
 
 from usagectl import cli, persona
 from usagectl import persona_card as card
+from usagectl import persona_copy as words
+from usagectl import persona_publish as publisher
 from usagectl import persona_sessions as sessions
+from usagectl import persona_social as social
 
 NOW = datetime(2026, 7, 1, 12, tzinfo=timezone.utc).timestamp()
 UNTRUSTED = "This synthetic session phrase must stay on the device."
@@ -85,9 +88,9 @@ class PersonaTest(unittest.TestCase):
         self.env = {"HOME": str(self.home)}
         self.location = self.home / ".usagectl-persona/claude"
 
-    def command(self, *action, stdin="", terminal=False, agent=None, now=NOW):
+    def command(self, *action, stdin="", terminal=False, agent=None, now=NOW, live=False):
         stream = Terminal(stdin) if terminal else io.StringIO(stdin)
-        out, err = io.StringIO(), io.StringIO()
+        out, err = io.StringIO(), Terminal() if live else io.StringIO()
         with patch.object(socket, "socket", side_effect=AssertionError("Persona opened a socket")):
             status = cli.main(["persona", *(["--agent", agent] if agent else []), *action], env=self.env,
                               now=now, stdin=stream, out=out, err=err)
@@ -96,25 +99,20 @@ class PersonaTest(unittest.TestCase):
     def notice(self, agent="claude"):
         status, output, errors = self.command("notice", agent=agent)
         self.assertEqual((status, errors), (0, ""))
-        return re.search(r"Consent code: (\w+)", output)[1], output
+        return output
 
-    def test_legacy_consent_and_runs_require_a_fresh_notice(self):
+    def test_scan_ignores_legacy_consent_without_reading_it(self):
         self.location.mkdir(parents=True, mode=0o700)
         self.location.parent.chmod(0o700)
-        (self.location / "consent.json").write_text(json.dumps({"protocol": 3, "code": "old-code"}))
+        obsolete = self.location / "consent.json"
+        obsolete.write_bytes(b"not valid JSON")
         (self.location / "run.json").write_text(json.dumps({"protocol": 3, "summaries": []}))
-        with patch.object(sessions, "collect") as collect:
-            for args in (("begin", "old-code"), ("finish",)):
-                status, out, err = self.command(*args, agent="claude")
-                self.assertEqual((status, out), (1, ""))
-                self.assertIn("Start again with a fresh notice", err)
-            collect.assert_not_called()
-        code, _ = self.notice()
         write_sessions(self.home, 20)
-        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        self.assertEqual(self.command(agent="claude")[0], 0)
         self.assertFalse((self.location / "run.json").exists())
+        self.assertEqual(obsolete.read_bytes(), b"not valid JSON")
 
-    def test_declining_a_scan_removes_legacy_runs_from_every_host(self):
+    def test_cleaning_legacy_runs_from_every_host_preserves_other_files(self):
         root = self.location.parent
         legacy = []
         preserved = {}
@@ -132,11 +130,7 @@ class PersonaTest(unittest.TestCase):
         for path in legacy:
             path.write_text(json.dumps({"summaries": [UNTRUSTED]}))
 
-        with patch.object(sessions, "collect") as collect:
-            status, out, err = self.command(stdin="no\n", terminal=True)
-            self.assertEqual((status, out), (1, ""))
-            self.assertIn("No logs read", err)
-            collect.assert_not_called()
+        persona._remove_legacy_runs(root)
         for path in legacy:
             self.assertFalse(path.exists())
         for path, content in preserved.items():
@@ -152,55 +146,62 @@ class PersonaTest(unittest.TestCase):
         for linked in (root, self.location):
             with self.subTest(folder=linked.name):
                 linked.symlink_to(outside, target_is_directory=True)
-                self.assertEqual(self.command(stdin="no\n", terminal=True)[0], 1)
+                persona._remove_legacy_runs(root)
                 self.assertEqual(target.read_text(), "synthetic data")
                 self.assertFalse((root / "local").exists())
                 linked.unlink()
                 root.mkdir(exist_ok=True)
 
-    def test_notice_and_declines_do_not_read_sessions(self):
-        with patch.object(sessions, "collect") as collect:
+    def test_notice_does_not_read_sessions_or_write_state(self):
+        with patch.object(sessions, "collect") as collect, patch.object(persona, "_load") as load:
             for host in ("claude", "codex"):
-                _, notice = self.notice(host)
+                notice = self.notice(host)
                 self.assertIn("Claude Code and Codex messages, tool activity and session metadata", notice)
                 self.assertIn("score every typed session", notice)
                 self.assertIn("no session text to a model or to Orchestra", notice)
-                self.assertIn("its provider sees those results", notice)
+                self.assertIn("its provider can see that result", notice)
                 self.assertIn(f"~/.usagectl-persona/{host}/", notice)
                 self.assertNotIn("excerpts", notice)
-            self.assertEqual(self.command(stdin="no\n", terminal=True)[0], 1)
-            self.assertEqual(self.command(stdin="yes\n")[0], 1)
+            self.assertNotIn(words.NOTICE_CHAT, self.notice(None))
             collect.assert_not_called()
+            load.assert_not_called()
+        self.assertFalse(self.location.parent.exists())
 
-    def test_consent_is_one_time_and_bound_to_the_disclosed_folders(self):
+    def test_immediate_scan_reports_each_step_without_prompting_when_piped(self):
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        with patch.object(sessions, "collect") as collect:
-            wrong = self.command("begin", "wrong", agent="claude")
-            self.assertEqual(wrong[:2], (1, ""))
-            self.assertIn("Consent expired, did not match", wrong[2])
-            self.assertEqual(self.command("begin", "café", agent="claude"), wrong)
-            self.assertEqual(self.command("begin", code, agent="claude", now=NOW + 601)[0], 1)
-            with patch.dict(self.env, CODEX_HOME=str(self.home / "another-codex")):
-                self.assertIn("log folders changed", self.command("begin", code, agent="claude")[2])
-            collect.assert_not_called()
-        status, output, err = self.command("begin", code, agent="claude")
-        self.assertEqual((status, err), (0, ""))
-        self.assertIn("PNG:", output)
-        with patch.object(sessions, "collect") as collect:
-            self.assertIn("No fresh consent code", self.command("begin", code, agent="claude")[2])
-            collect.assert_not_called()
+        for host in (None, "claude", "codex"):
+            status, output, err = self.command(agent=host, stdin="Publish anonymously\nPublish\n")
+            self.assertEqual(status, 0)
+            self.assertIn("PNG:", output)
+            self.assertNotIn("\r", err)
+            lines = err.splitlines()
+            expected = [(words.READ_STEP, r"20 logs, 20 you typed in \(\d+ s\)"),
+                        (words.AXIS_STEPS[0], "20 of 20 sessions changed code → Builder"),
+                        (words.AXIS_STEPS[1], "0 of 20 were a single message → Pair"),
+                        (words.AXIS_STEPS[2], "20 of 20 you stepped in → Controller"),
+                        (words.AXIS_STEPS[3], "0 of 20 ran long → Sprinter")]
+            self.assertEqual(len(lines), len(expected))
+            for line, (step, detail) in zip(lines, expected):
+                self.assertRegex(line, re.escape(f"{step:<34}") + detail + "$")
+            self.assertFalse((self.location.parent / (host or "local") / "consent.json").exists())
+
+    def test_terminal_progress_uses_a_single_live_bar_and_five_completed_lines(self):
+        write_sessions(self.home, 20)
+        status, _, err = self.command(agent="claude", live=True)
+        self.assertEqual(status, 0)
+        self.assertRegex(err, r"\[--------------------\] 0/20 log files")
+        self.assertRegex(err, r"\[####################\] 20/20 log files")
+        self.assertEqual(err.count("\n"), 5)
+        self.assertIn("\r", err)
 
     def test_twenty_typed_sessions_are_required(self):
         write_sessions(self.home, 19)
-        code, _ = self.notice()
-        status, out, err = self.command("begin", code, agent="claude")
+        status, out, err = self.command(agent="claude")
         self.assertEqual((status, out), (1, ""))
         self.assertIn("Only 19 typed sessions found; need at least 20", err)
         self.assertFalse((self.location / "card.json").exists())
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        self.assertEqual(self.command(agent="claude")[0], 0)
 
     def test_every_typed_session_scores_the_same_in_all_three_hosts(self):
         write_sessions(self.home, 180)
@@ -208,12 +209,10 @@ class PersonaTest(unittest.TestCase):
         with patch.object(persona.subprocess, "Popen", side_effect=AssertionError("Unexpected window")):
             for host in ("claude", "codex", "local"):
                 if host == "local":
-                    status, out, _ = self.command(stdin="yes\nno\nskip\n", terminal=True)
+                    status, out, _ = self.command(stdin="Don't publish\n", terminal=True)
                 else:
-                    code, _ = self.notice(host)
-                    status, out, _ = self.command("begin", code, agent=host)
+                    status, out, _ = self.command(agent=host)
                 self.assertEqual(status, 0)
-                self.assertEqual(len(out.splitlines()), 6)
                 self.assertNotIn(UNTRUSTED, out)
                 self.assertRegex(out, rf"PNG: ~/\.usagectl-persona/{host}/card\.png\n$")
                 location = self.location.parent / host
@@ -223,17 +222,19 @@ class PersonaTest(unittest.TestCase):
                 self.assertFalse((location / "progress.json").exists())
                 if os.name == "posix":
                     self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
-                results.append(json.loads(saved.read_text()))
-                outputs.append(out.splitlines()[:5])
-        self.assertEqual(outputs, [["The Violin · BPCS · Strings", "Builder 100%", "Pair 100%",
-                                    "Controller 100%", "Sprinter 100%"]] * 3)
+                saved_result = json.loads(saved.read_text())
+                self.assertIsInstance(saved_result.pop("seconds"), int)
+                results.append(saved_result)
+                outputs.append(re.sub(r"in \d+ s\.", "in N s.", out.split("\nPNG:")[0]))
+        self.assertEqual(outputs, [outputs[0]] * 3)
+        for text in ("The Violin · BPCS · Strings", "Builder 100%", "Pair 100%", "Controller 100%", "Sprinter 100%"):
+            self.assertIn(text, outputs[0])
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
 
     def test_finish_restores_the_png_without_rescanning(self):
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        status, output, _ = self.command("begin", code, agent="claude")
+        status, output, _ = self.command(agent="claude")
         self.assertEqual(status, 0)
         png = self.location / "card.png"
         png.unlink()
@@ -244,22 +245,81 @@ class PersonaTest(unittest.TestCase):
         self.assertFalse(png.is_symlink())
         self.assertEqual(png.read_bytes(), card.png("BPCS"))
 
+    def test_html_report_uses_saved_scores_and_embeds_the_card_without_remote_assets(self):
+        write_sessions(self.home, 20)
+        self.assertEqual(self.command(agent="claude")[0], 0)
+        path = self.home / "my report.html"
+        with patch.object(sessions, "collect", side_effect=AssertionError("report rescanned the logs")):
+            self.assertEqual(self.command("report", "--html", str(path), agent="claude"), (0, f"HTML: {path}\n", ""))
+        page = path.read_text(encoding="utf-8")
+        self.assertIn("<h1>The Violin</h1>", page)
+        self.assertIn("20 of 20 sessions with tool calls changed code (100%, line 55%)", page)
+        self.assertIn("<figure><svg", page)
+        self.assertEqual(page.count('class="track"'), 4)
+        self.assertIn("default-src 'none'", page)
+        self.assertNotRegex(page, r"<(?:script|link|img|iframe)\b")
+        self.assertNotIn(UNTRUSTED, page)
+        self.assertLess(len(page.encode("utf-8")), 512 * 1024)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_terminal_publish_choice_previews_then_opens_editor_directly(self):
+        write_sessions(self.home, 20)
+        url = social.SHARE_BASE + "/test1"
+
+        def published(fields, pending):
+            return {"id": "test1", "url": url, "card": fields, "delete_token": pending["delete_token"]}
+
+        with patch.object(publisher, "publish", side_effect=published) as send, patch.object(
+                social, "open_editor", return_value=0) as editor:
+            status, output, err = self.command(stdin="Publish with my name\nAvery Example\nPublish\nPost on LinkedIn\n",
+                                               terminal=True)
+        self.assertEqual(status, 0)
+        for sentence in (words.PUBLISH_QUESTION, words.PUBLISH_NOTE, words.PROFILE_QUESTION,
+                         words.CONFIRM_QUESTION, words.POST_QUESTION):
+            self.assertEqual(err.count(sentence), 1)
+        for option in (*words.PUBLISH_OPTIONS, *words.CONFIRM_OPTIONS, *words.POST_OPTIONS):
+            self.assertIn(option, err)
+        sent, _ = send.call_args.args
+        preview, _ = json.JSONDecoder().raw_decode(output[output.index("{"):])
+        self.assertEqual(preview, sent)
+        self.assertEqual(sent["name"], "Avery Example")
+        self.assertNotIn("location", sent)
+        self.assertIn("Published card: " + url, output)
+        editor.assert_called_once()
+        self.assertEqual(editor.call_args.args[2], "linkedin")
+        self.assertEqual(editor.call_args.kwargs["share_link"], url)
+
+    def test_declining_or_cancelling_publication_does_not_send_or_open_editor(self):
+        write_sessions(self.home, 20)
+        with patch.object(publisher, "publish") as send, patch.object(social, "open_editor") as editor:
+            for reply in ("Don't publish\n", "Publish anonymously\nCancel\n"):
+                status, out, err = self.command(stdin=reply, terminal=True)
+                self.assertEqual(status, 0)
+                self.assertNotIn(words.POST_QUESTION, err)
+                self.assertNotIn("Published card:", out)
+                if "Cancel" in reply:
+                    self.assertIn(words.CONFIRM_QUESTION, err)
+                    self.assertNotIn('"name"', out)
+            send.assert_not_called()
+            editor.assert_not_called()
+
     @unittest.skipIf(os.name == "nt", "requires POSIX file locks")
-    def test_busy_run_does_not_consume_consent(self):
-        code, _ = self.notice()
-        with persona._run_lock(self.location):
-            self.assertIn(persona.BUSY, self.command("begin", code, agent="claude")[2])
-            self.assertIn(persona.BUSY, self.command("finish", agent="claude")[2])
-        self.assertTrue((self.location / "consent.json").exists())
+    def test_busy_run_does_not_read_logs(self):
+        with persona._run_lock(self.location), patch.object(sessions, "collect") as collect:
+            self.assertIn(words.BUSY, self.command(agent="claude")[2])
+            self.assertIn(words.BUSY, self.command("finish", agent="claude")[2])
+            collect.assert_not_called()
 
     def test_no_controller_score_when_no_session_has_several_messages(self):
         rows = [{"turns": 1, "active_seconds": 30, "interrupts": 0, "redirected": False,
                  "files": {"code": 1}, "tools": {"edit": 1}, "commands": {}}] * 20
         with patch.object(sessions, "collect", return_value=(rows, {})):
-            code, _ = self.notice()
-            status, out, _ = self.command("begin", code, agent="claude")
+            status, out, _ = self.command(agent="claude")
         self.assertEqual(status, 0)
-        self.assertIn("Controller: not enough to measure", out)
+        line = next(line for line in out.splitlines() if words.NOT_MEASURABLE in line)
+        self.assertIn("──────────┼──────────", line)
+        self.assertNotIn("●", line)
         self.assertEqual(json.loads((self.location / "card.json").read_text())["shares"][2], [0, 0])
         axis = scale_rows((self.location / "card.svg").read_text())[2]
         self.assertIsNone(axis.find(f"{SVG_NS}circle"))
@@ -267,11 +327,10 @@ class PersonaTest(unittest.TestCase):
 
     def test_share_reads_the_same_saved_scores_after_confirmation(self):
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        _, output, _ = self.command("begin", code, agent="claude")
+        self.assertEqual(self.command(agent="claude")[0], 0)
         self.assertEqual(self.command("share", "--from", "claude", stdin="no\n", terminal=True)[1], "")
         self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1],
-                         "\n".join(output.splitlines()[1:5]) + "\n")
+                         "\n".join(card.score_lines([100, 0, 100, 0])) + "\n")
 
     def test_automation_does_not_crowd_out_human_typing(self):
         write_sessions(self.home, 20)
@@ -518,7 +577,7 @@ class PersonaTest(unittest.TestCase):
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual({sessions.local_label(row) for row in rows}, {"-PCS"})
         self.assertEqual(card.shares(["-PCS", "BD-S", "EPFS"]), [[1, 2], [1, 3], [1, 2], [0, 3]])
-        self.assertIn(persona.NO_BUILD_EVIDENCE.strip(), self.command(stdin="yes\n", terminal=True)[2])
+        self.assertIn(words.NO_BUILD_EVIDENCE, self.command(stdin="yes\n", terminal=True)[2])
 
     def test_recorded_child_edit_links_do_not_turn_children_into_samples(self):
         base = self.home / ".claude/projects/example"

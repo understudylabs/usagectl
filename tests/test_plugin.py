@@ -166,11 +166,12 @@ class CommandsParseTest(unittest.TestCase):
 
     PLACEHOLDERS = {"N": "7", "<days>": "7", "YYYY-MM-DD": "2026-11-28", "AGENT": "claude"}
 
-    def test_persona_pin_targets_the_release_with_publish_and_clipboard_commands(self):
+    def test_persona_pin_targets_the_release_with_html_and_publish_commands(self):
         from usagectl import __version__
-        self.assertGreaterEqual(tuple(map(int, __version__.split("."))), (0, 4, 0))
+        self.assertGreaterEqual(tuple(map(int, __version__.split("."))), (0, 7, 0))
         parser = cli.build_parser()
-        for words in (("publish", "--preview"), ("publish", "--confirm", "receipt"),
+        for words in (("notice",), ("report", "--html", "card.html"),
+                      ("publish", "--preview"), ("publish", "--confirm", "receipt"),
                       ("post", "--to", "x"), ("copy-card",), ("unpublish",)):
             self.assertEqual(parser.parse_args(["persona", *words]).action, words[0])
 

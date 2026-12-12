@@ -5,10 +5,21 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
-from usagectl import persona_card as card, persona_social as social
+from usagectl import persona_card as card, persona_copy as words, persona_social as social
 
 
 class LinksTest(unittest.TestCase):
+    def test_post_text_adds_only_the_tags_supported_by_each_editor(self):
+        instrument = "EPFM"
+        base = social.post_text(instrument)
+        self.assertEqual(social.post_text(instrument, "x"), base + " via @orchestradotai")
+        self.assertEqual(social.post_text(instrument, "linkedin"), base)
+        with patch.object(words, "ORCHESTRA_X_HANDLE", "@Example"), patch.object(words, "SHARE_HASHTAG", "#ExampleTag"):
+            self.assertEqual(social.post_text(instrument, "x"), base + " via @Example #ExampleTag")
+            self.assertEqual(social.post_text(instrument, "linkedin"), base + " #ExampleTag")
+            self.assertEqual(social.post_text(instrument), base)
+        self.assertEqual(social.post_text(instrument, "x", handle="", hashtag=""), base)
+
     def test_public_link_contract_for_every_instrument_and_source(self):
         for code, (instrument, _) in card.TYPES.items():
             for source, expected in social.SOURCES.items():
@@ -93,6 +104,17 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(parse_qs(urlsplit(run.call_args_list[1].args[0][1]).query)["url"], [link])
         self.assertIn("Share link: " + link, out.getvalue())
         self.assertIn("Cmd+V", out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    @patch.object(social, "copy_png", side_effect=OSError("unavailable clipboard"))
+    def test_x_still_opens_the_editor_if_image_copy_fails(self, copy, run):
+        out = io.StringIO()
+        social.open_editor("BPCM", "codex", "x", Path(__file__), out)
+        copy.assert_called_once_with("BPCM")
+        self.assertEqual(run.call_args.args[0][0], "open")
+        self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM")), out.getvalue())
+        self.assertNotIn(words.EDITOR_PNG_COPIED, out.getvalue())
 
     @patch.object(social.sys, "platform", "darwin")
     def test_replaced_or_symlinked_saved_png_is_never_copied(self):

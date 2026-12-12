@@ -1,159 +1,98 @@
 ---
 name: persona
-description: Find your coding instrument from local Claude Code and Codex sessions after you consent. Run only when asked.
+description: Find your coding instrument from local Claude Code and Codex sessions. Run only when asked.
 disable-model-invocation: true
 ---
 
 # Persona
 
-Run only on the person's request. Use `AGENT=claude` in Claude Code or
-`AGENT=codex` in Codex (substitute the word in each command). Do not inspect
-transcripts or agent settings yourself. Only the shareable `card.png` may be
-opened to display it in chat, as described below. Never open or read the private
-SVG or JSON files. Use only the scores printed by the CLI.
+Run only on the person's request. Substitute `claude` for `AGENT` in Claude
+Code or `codex` in Codex. Both read both log sources. Do not inspect transcripts,
+agent settings, the private SVG or saved JSON yourself.
 
-## Run Persona
+Say exactly: **Okay, let's do it.** Then run `uvx usagectl@0.7.0 persona --agent AGENT` to score.
 
-The `uvx` commands need network access to download the pinned package and write
-files in your home folder. In Codex, if the sandbox blocks a command, explain
-what it needs and ask the person for approval to run it outside the sandbox.
-Tool approval does not grant consent to read sessions.
+If `uvx` is missing, ask the person to install `uv`. If the sandbox blocks the
+command, explain why and request tool approval. Do not ask for permission to
+score after the person has already invoked Persona.
 
-Persona uses the same fixed rules on this laptop for both log sources.
-It compares your on-device shares with reference-group cutoffs to choose the letters and strengths.
-`--agent` selects the host and where the result is saved, not which logs to read.
-
-1. Check `command -v uvx`. If missing, ask the person to install `uv`. Use the
-   pinned version even when `usagectl` is already installed:
-
-   ```sh
-   uvx usagectl@0.6.1 persona --agent AGENT notice
-   ```
-
-   Show the whole notice and ask its consent question. Keep the one-time code.
-   Stop and wait for the person to say yes in a new message.
-2. Only after yes, substitute the actual consent code and run:
-
-   ```sh
-   uvx usagectl@0.6.1 persona --agent AGENT begin CODE
-   ```
-
-   Wait for the result. If the code expires or the CLI asks for a fresh notice,
-   start again at `notice` and ask for consent again. Do not run `begin` twice
-   with the same code. To show a saved result again or restore a missing PNG,
-   run `uvx usagectl@0.6.1 persona --agent AGENT finish` without reading logs again.
-3. Repeat the instrument line and the four score lines exactly as printed.
-   Display the PNG inline as described below. “Controller: not enough to measure”
-   is not a numerical score. If no card was made, show the CLI's reason and stop.
-   Otherwise, continue with the optional publication and sharing steps below.
-
-## Displaying the result
-
-Whenever `begin` or `finish` prints a `PNG:` path, display that PNG inline in
-the conversation. Use only the PNG path printed by the latest completed command;
-the CLI regenerates it from the validated packaged standard card before advertising
-it. Never open a guessed path or a previously saved PNG on your own. Expand `~/` to the person's home folder for image tools.
-In Claude Code, use the **Read** tool on that PNG so the image is included in
-the transcript. In Codex, use **view_image** on that PNG. In the final reply,
-embed it as `![Your coding instrument](<absolute PNG path>)` so chat clients
-that render local Markdown images show the card beside your reply. Publication
-and sharing require separate consent below. If the PNG cannot be displayed,
-say so and give its saved path; do not claim it rendered.
-
-## Optional publication and sharing
-
-After displaying a card, ask: **Publish your card and get a link to share? [y/N]**
-Stop and wait. On yes, ask for a name (optional, Enter to skip) and a location
-(optional, Enter to skip). In chat, accept “skip” for either field. Never infer
-these from a profile, machine settings, sessions or another source. They are
-public text, each at most 40 characters; no URLs or markup.
-
-Preview the exact outgoing card fields, substituting only the optional values the
-person supplied (omit their flags when skipped; quote shell arguments safely):
+Only if the person asks what Persona reads, run the following and show its
+notice. It neither reads logs nor scores them.
 
 ```sh
-uvx usagectl@0.6.1 persona publish --from AGENT --name NAME --location LOCATION --preview
+uvx usagectl@0.7.0 persona --agent AGENT notice
 ```
 
-Show the complete preview and explain that it sends those fields to
-`https://instruments.orchestra.ai` to create a card at a short address such as
-`https://instruments.orchestra.ai/tavok`. It sends no sessions, excerpts or image. Blank name is Anonymous.
-The locally computed `midturn` field is the share of multi-message sessions where you stepped in or typed during a response (null if none had multiple messages); it is stored to help set a future Controller cutoff and is never shown on the card.
-Ask **OK to publish exactly these fields?** Stop and wait for a new
-message. Keep the `Preview receipt:` printed by the CLI. Only on yes, repeat
-that exact command with `--confirm RECEIPT` instead of `--preview`, using that
-actual receipt. If the preview changed or expired, preview again and ask again. The CLI prints the public link and the removal command. Show both.
-On HTTP 429, the CLI keeps that receipt and explains when to try again. Retry
-only when the person asks, with the same fields and receipt while unexpired;
-otherwise preview again and ask again. If publication still cannot be confirmed
-after the CLI retries, do not publish again; use the printed `unpublish` command.
-Keep the publication ID for sharing; never open its private deletion receipt,
-print its delete token, or send that token yourself. The CLI manages the private
-removal key and request ID separately from the previewed card fields.
-The person can remove their most recent publication with
-`uvx usagectl@0.6.1 persona unpublish`, or use the printed
-`uvx usagectl@0.6.1 persona unpublish -- ID` command for a specific publication.
-On no, or if publication fails/offline, keep the saved PNG and the fallback /c
-link.
+## Show the result
 
-Then ask: **Share your card on X or LinkedIn? [x/l/skip]** Stop and wait.
-On skip, stop the sharing flow. On x or l, explain that this opens an editor;
-they click Post themselves. The link contains only the instrument, type,
-source, scoring method and the raw shares behind the displayed strengths (Controller is null
-when not measurable). A published page also contains the name and location they approved. Ask exactly:
-**This shares only what's on your card. OK?** Stop and wait.
-Only on yes, run the chosen command (`AGENT` is still claude or codex):
+Show the completed progress lines. If there is no result, show the explanation
+and stop. In a chat that supports HTML reports, show the local HTML report.
+In Orca, check `ORCA_CHAT_SCRATCH_DIR` without printing its value. When set,
+run the following (with `AGENT` substituted):
 
 ```sh
-uvx usagectl@0.6.1 persona post --from AGENT --to x
-uvx usagectl@0.6.1 persona post --from AGENT --to linkedin
+temp=$(mktemp "$ORCA_CHAT_SCRATCH_DIR/persona-XXXXXXXXXX") &&
+  rm -f "$temp" &&
+  uvx usagectl@0.7.0 persona --agent AGENT report --html "$temp.html" &&
+  basename "$temp.html"
 ```
 
-If publication succeeded, add `--published=PUBLICATION_ID` to use its saved card link.
-Otherwise the command uses the /c fallback. Repeat only the `Share link:` URL
-printed by the CLI; never guess its source or query fields. The CLI opens the
-default browser through the OS and never clicks Post.
+Show it by placing this line outside the code block, substituting the actual
+bare file name (not a path):
 
-**Make the card visible in the editor before saying it is ready.** An X intent
-can contain the correct URL without showing its image. First verify the editor
-opened with the printed text and link. If X leaves the new tab on Home, navigate
-that same tab once to the exact `Post editor URL:` printed by the CLI, then
-verify the composer. On macOS the X command
-therefore copies the standard instrument PNG to the clipboard too. With an
-available browser tool, focus the chosen editor's post-text field and press
-Cmd+V only if the CLI reported a successful PNG copy and the browser shares
-that clipboard, then wait until its image thumbnail appears. Otherwise give the
-printed standard asset path for manual attachment; never paste a stale clipboard. Attach only the standard
-card PNG; never the private SVG, scores file or a screenshot of personal data.
-If no browser tool is available and a copy succeeded, tell the person to press
-Cmd+V there and wait for confirmation. If no copy succeeded, give the printed
-asset path for manual attachment instead. Do not claim the card is visible without observing it.
+::orca-visual{file="<file name>" title="Your instrument"}
 
-The LinkedIn command opens its composer with the post text and complete link
-prefilled. Verify that the composer actually opened: LinkedIn can leave a new
-tab on the feed on its first load. With a browser tool, navigate that same tab
-to the exact `Post editor URL:` printed by the CLI once more after the page loads; this opens the
-composer without asking the person to click “Start a post” or paste a link.
-Wait for the card preview. If the composer still does not open, retry the
-chosen command with `--linkedin-fallback`; that uses share-offsite and copies
-the post text for pasting. Inspect only this editor. If a card preview still
-does not appear, run:
+For another host with a local HTML viewer, run `uvx usagectl@0.7.0 persona --agent AGENT report --html PATH`
+with a fresh path for that viewer. Do not upload the HTML to a website.
+
+If the chat cannot show HTML or the export fails, show the full plain-text
+report in a code block, excluding the `PNG:` line. Then show the PNG from the
+printed path as an inline image, or give that path if inline images are not
+supported. Only open this PNG to display it. Do not substitute an instrument
+or make up scores.
+
+## Publish and share
+
+Use the host's question tool with options whenever available: `AskUserQuestion`
+in Claude Code or the user-input request tool in Codex. If no question tool is
+available, ask the same questions and list the same options in plain text.
+Wait for the person's choice at each step.
+
+Ask exactly: **Publish your card?** Include: **Only the result is sent, never your sessions.**
+Offer **Publish anonymously**, **Publish with my name**, and **Don't publish**.
+On **Don't publish**, stop. On **Publish anonymously**, omit the optional fields.
+On **Publish with my name**, ask in the next message:
+**What name should appear on your card? You can add a place, separated by a comma.**
+Use only the name and optional place they gave, as literal argument values.
+Do not guess them or use the machine's name, account, or location.
 
 ```sh
-uvx usagectl@0.6.1 persona copy-card --from AGENT
+uvx usagectl@0.7.0 persona publish --from AGENT --preview
+uvx usagectl@0.7.0 persona publish --from AGENT --name=NAME --location=PLACE --preview
 ```
 
-Only when copy-card reports a successful copy and the browser shares that
-clipboard, paste the standard PNG into the same editor with Cmd+V and wait
-for its thumbnail. Otherwise use the printed asset path for manual attachment;
-never paste a stale clipboard. With no browser tool, guide the person through those steps and wait
-for confirmation. They review the editor and click Post themselves. Never
-click Post, Sign in, Send or any equivalent publishing control.
+Show the exact outgoing fields and the printed explanation of `midturn`.
+Keep the `Preview receipt:` for the CLI; do not present it as a card field.
+Ask exactly: **Publish exactly this?** Offer **Publish** and **Cancel**.
+Only on **Publish**, repeat the same command with `--confirm RECEIPT` in place of `--preview`,
+using the actual receipt. If fields change or the receipt expires, preview
+again and ask again. For a rate limit, retry only when the person asks, with
+the same receipt and fields while it is still valid. If the CLI cannot confirm
+publication, do not publish again; show the printed removal instructions.
+Never open private publication receipts or read or send their deletion tokens.
 
-If offline or the person declines a share link, offer the standard PNG clipboard
-option and wait for yes. Use `uvx --offline usagectl@0.6.1 persona copy-card --from AGENT`,
-or give the local PNG path already printed if the offline package is unavailable.
-Only suggest Cmd+V after a successful copy; otherwise give the printed standard
-asset path for manual attachment. Open no browser and
-make no network request in this offline path. Never read the saved PNG for
-clipboard copying yourself: the CLI uses only the packaged standard asset.
+Show the `Published card:` link and the removal command. Then ask exactly:
+**Post it?** Offer **Post on X**, **Post on LinkedIn**, and **Skip**.
+Open the chosen editor directly with the actual publication ID. On **Skip**,
+stop. Do not ask for a second confirmation or click Post.
+
+```sh
+uvx usagectl@0.7.0 persona post --from AGENT --to x --published=ID
+uvx usagectl@0.7.0 persona post --from AGENT --to linkedin --published=ID
+```
+
+The person reviews the editor and clicks Post themselves. If the CLI reports a
+successful PNG copy, tell the person to press Cmd+V to attach it in the
+editor if necessary. Otherwise show any printed standard PNG path for manual
+attachment. Do not claim the post or its preview is already visible.
+For LinkedIn, say: **You can tag Orchestra in the LinkedIn editor if you like.**

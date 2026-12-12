@@ -1,4 +1,4 @@
-"""Local Persona workflows, with explicit consent before reading typed messages."""
+"""Local Persona scoring and explicit opt-in publication."""
 
 import hashlib
 import json
@@ -13,62 +13,70 @@ from types import SimpleNamespace
 
 from . import __version__
 from . import persona_card as card
+from . import persona_copy as words
+from . import persona_report as report
 from . import persona_sessions as sessions
 from . import persona_social as social
 
 MIN_CARD = 20
-NO_BUILD_EVIDENCE = "Builder: not enough to measure. No typed sessions recorded tool calls. No card made.\n"
-MORE_FOLDERS = ("Sessions in other folders? Set CLAUDE_CONFIG_DIR or CODEX_HOME to a comma-separated list of "
-                "folders, including the ones above, and run again.")
-CONSENT_SECONDS = 600
+PREVIEW_SECONDS = 600
 PENDING_RECEIPT_GRACE_SECONDS = 600
-BUSY = "A Persona command is still running. Wait for it before retrying."
-FRESH_NOTICE = "This Persona run is from an earlier version. Start again with a fresh notice."
-SHARE = "Print these scores for you to share yourself? Nothing will be sent. [y/N] "
 
 
 def add_parser(sub):
-    parser = sub.add_parser("persona", help="find your coding instrument; reads typed messages only after consent",
-                            description=f"Score every typed session in the last {sessions.HISTORY_DAYS} days on this laptop.")
-    parser.add_argument("--agent", choices=("claude", "codex"), help="agent hosting the Persona skill; both log sources are read")
+    parser = sub.add_parser("persona", help=words.CLI_HELP, description=words.DESCRIPTION.format(days=sessions.HISTORY_DAYS))
+    parser.add_argument("--agent", choices=("claude", "codex"), help=words.AGENT_HELP)
     actions = parser.add_subparsers(dest="action")
-    actions.add_parser("notice", help="show the disclosure and create a one-time consent code; read no sessions")
-    begin = actions.add_parser("begin", help="read sessions only after the person consents to a fresh notice")
-    begin.add_argument("code")
-    actions.add_parser("finish", help="show the saved result again without reading sessions")
-    share = actions.add_parser("share", help="optionally print four on-device scores; run in your own terminal")
+    actions.add_parser("notice", help=words.NOTICE_HELP)
+    actions.add_parser("finish", help=words.FINISH_HELP)
+    html_report = actions.add_parser("report", help=words.REPORT_HELP)
+    html_report.add_argument("--html", required=True, type=Path, metavar="PATH", help=words.REPORT_HELP)
+    share = actions.add_parser("share", help=words.SHARE_HELP)
     share.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
-    post = actions.add_parser("post", help="open a post editor only after confirming sharing in the skill")
+    post = actions.add_parser("post", help=words.POST_HELP)
     post.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     post.add_argument("--to", dest="destination", choices=("x", "linkedin"), required=True)
-    post.add_argument("--image-only", action="store_true", help="copy the standard PNG or print its path; open no browser")
-    post.add_argument("--published", help="use the link of this saved publication instead of the fallback link")
-    post.add_argument("--linkedin-fallback", action="store_true", help="try LinkedIn's share-offsite editor instead")
-    clipboard = actions.add_parser("copy-card", help="copy the standard PNG on macOS, or print its path")
+    post.add_argument("--image-only", action="store_true", help=words.IMAGE_HELP)
+    post.add_argument("--published", help=words.PUBLISHED_HELP)
+    post.add_argument("--linkedin-fallback", action="store_true", help=words.LINKEDIN_HELP)
+    clipboard = actions.add_parser("copy-card", help=words.CLIPBOARD_HELP)
     clipboard.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
-    publish = actions.add_parser("publish", help="publish a card after approving the outgoing fields")
+    publish = actions.add_parser("publish", help=words.PUBLISH_HELP)
     publish.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     publish.add_argument("--name", default="")
     publish.add_argument("--location", default="")
-    publish.add_argument("--preview", action="store_true", help="print the exact outgoing fields without sending")
-    publish.add_argument("--confirm", metavar="RECEIPT", help="publish the exact preview approved in chat")
-    unpublish = actions.add_parser("unpublish", help="remove a published card using its private deletion receipt")
-    unpublish.add_argument("publication_id", nargs="?", help="defaults to the most recent saved publication")
+    publish.add_argument("--preview", action="store_true", help=words.PREVIEW_HELP)
+    publish.add_argument("--confirm", metavar="RECEIPT", help=words.CONFIRM_HELP)
+    unpublish = actions.add_parser("unpublish", help=words.UNPUBLISH_HELP)
+    unpublish.add_argument("publication_id", nargs="?", help=words.UNPUBLISH_ID_HELP)
 
 
 def _yes(stdin, err, text):
     if not stdin.isatty():
-        err.write("Run this yourself in a terminal; piped consent is not accepted.\n")
+        err.write(words.NO_PIPED_APPROVAL + "\n")
         return False
     err.write(text)
     err.flush()
     return stdin.readline().strip().lower() in ("y", "yes")
 
 
+def _choice(stdin, err, question, options, *, note=None, aliases=None):
+    if not stdin.isatty():
+        err.write(words.NO_PIPED_APPROVAL + "\n")
+        return None
+    lines = [question, *([note] if note else []), words.OPTION_LIST.format(options=words.OPTION_SEPARATOR.join(options))]
+    err.write("\n".join(lines) + " ")
+    err.flush()
+    reply = stdin.readline().strip().casefold()
+    if aliases and reply in aliases:
+        return aliases[reply]
+    return next((index for index, option in enumerate(options) if reply in (str(index + 1), option.casefold())), None)
+
+
 def _private_dir(path):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink() or not path.is_dir() or (os.name == "posix" and path.stat().st_mode & 0o077):
-        raise ValueError("Persona needs a private output folder (permissions 0700).")
+        raise ValueError(words.PRIVATE_FOLDER)
 
 
 @contextmanager
@@ -87,7 +95,7 @@ def _run_lock(location):
 
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise ValueError(BUSY) from None
+            raise ValueError(words.BUSY) from None
         yield
 
 
@@ -108,7 +116,7 @@ def _save(path, document):
 
 def _load(path):
     if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
-        raise ValueError("Persona does not read saved data through a symbolic link.")
+        raise ValueError(words.SYMLINK)
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -135,36 +143,24 @@ def _folder_text(location):
 
 def _notice(location, folders, agent=None):
     home = location.parent.parent
-    notice = [f"Persona reads Claude Code and Codex messages, tool activity and session metadata from the last "
-              f"{sessions.HISTORY_DAYS} days:"]
+    notice = [words.NOTICE_SOURCE.format(days=sessions.HISTORY_DAYS)]
     notice.extend("  " + _path_text(path, home) for path in folders)
-    notice.append(MORE_FOLDERS)
-    notice.append("Fixed rules on this laptop score every typed session. Persona sends no session text to a model or to Orchestra.")
-    notice.append("If available, Persona uses local Orca session and dispatch IDs to credit worker builds to their bot chat.")
+    notice.extend((words.MORE_FOLDERS, words.NOTICE_LOCAL, words.NOTICE_ORCA))
     if agent:
-        notice.append("Your agent shows the instrument and four scores in chat, so its provider sees those results.")
-    notice.append(f"Card files and scores are saved under {_folder_text(location)}/")
-    notice.append("The private cache uses log file paths as keys and stores session IDs, counts, categories, "
-                  "timestamps, and short digests, but no message text.")
-    notice.append("To clear it, delete ~/.usagectl-persona/session-summaries.cache.")
+        notice.append(words.NOTICE_CHAT)
+    notice.extend((words.NOTICE_CARD.format(folder=_folder_text(location)), words.NOTICE_CACHE, words.CLEAR_CACHE))
     return "\n".join(notice) + "\n"
 
 
-def _fingerprint(folders):
-    return hashlib.sha256(json.dumps(folders).encode()).hexdigest()
-
-
 def _show_result(location, out):
-    code, scores, _ = _card_result(location)
-    name, _ = card.TYPES[code]
-    lines = [f"The {name} · {code} · {card.FAMILIES[code[:2]]}", *card.score_lines(scores)]
+    code, _, result = _card_result(location)
+    out.write(report.plain(code, result["shares"], result.get("seconds")))
     try:
         _write(location / "card.png", card.png(code))
     except (OSError, ValueError):
-        lines.append("No PNG saved. The SVG is still available.")
+        out.write(words.PNG_MISSING + "\n")
     else:
-        lines.append(f"PNG: {_folder_text(location)}/card.png")
-    out.write("\n".join(lines) + "\n")
+        out.write(words.PNG_SAVED.format(path=f"{_folder_text(location)}/card.png") + "\n")
     out.flush()
     return 0
 
@@ -173,25 +169,28 @@ def _card_result(location):
     path = location / "card.json"
     if not path.is_file():
         if (location / "scores.json").is_file():
-            raise ValueError(FRESH_NOTICE)
-        raise ValueError("No saved Persona result. Start again with a fresh notice or run Persona in your terminal.")
+            raise ValueError(words.OLD_RESULT)
+        raise ValueError(words.NO_RESULT)
     result = _load(path)
     if (not isinstance(result, dict) or result.get("method") != card.METHOD
             or result.get("lines") != list(card.REFERENCE_LINES)):
-        raise ValueError(FRESH_NOTICE)
+        raise ValueError(words.OLD_RESULT)
     shares = result.get("shares")
     if (not isinstance(shares, list) or len(shares) != len(card.AXES)
             or any(not isinstance(pair, list) or len(pair) != 2 or any(type(number) is not int for number in pair)
                    or not 0 <= pair[0] <= pair[1] for pair in shares)):
-        raise ValueError("Invalid saved Persona shares. Run Persona again.")
+        raise ValueError(words.INVALID_SHARES)
     total = shares[1][1]
     if (total < MIN_CARD or shares[3][1] != total or not 0 < shares[0][1] <= total
             or shares[2][1] > total):
-        raise ValueError("Invalid saved Persona session counts. Run Persona again.")
+        raise ValueError(words.INVALID_COUNTS)
     scores = card.percentages(shares)
     code = card.type_for(scores)
     if code != result.get("type"):
-        raise ValueError("The saved Persona type does not match its scores. Run Persona again.")
+        raise ValueError(words.INVALID_TYPE)
+    seconds = result.get("seconds")
+    if seconds is not None and (type(seconds) is not int or seconds < 0):
+        raise ValueError(words.INVALID_COUNTS)
     return code, scores, result
 
 
@@ -213,6 +212,10 @@ def _remove_command(identifier):
     return f"uvx usagectl@{__version__} persona unpublish -- {identifier}"
 
 
+def _preview_text(fields):
+    return words.PREVIEW_HEADER.format(site=social.SHARE_BASE) + "\n" + json.dumps(fields, ensure_ascii=False, indent=2) + "\n"
+
+
 def _publish_card(location, args, out, err, stdin):
     # Import the network client only for an explicit publish action.
     from . import persona_publish as publisher
@@ -221,35 +224,35 @@ def _publish_card(location, args, out, err, stdin):
     if "midturn" in result:
         midturn = result["midturn"]
         if midturn is not None and (type(midturn) is not int or not 0 <= midturn <= 100):
-            raise ValueError("Invalid saved Persona calibration. Run Persona again.")
+            raise ValueError(words.INVALID_MIDTURN)
         fields["midturn"] = midturn
     digest = hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     preview_path = location / "publish-preview.json"
     if args.preview:
         code = secrets.token_hex(16)
         with _run_lock(_publication_folder(location.parent.parent)):
-            _save(preview_path, {"code": code, "digest": digest, "expires": time.time() + CONSENT_SECONDS})
-        out.write("Preview receipt: " + code + "\n")
-    if args.source == "local" and "midturn" in fields:
-        out.write("Midturn is the share of multi-message sessions where you stepped in or typed during a response "
-                  "(null if none); it helps set a future Controller cutoff and is never shown on the card.\n")
-    out.write("Exactly these card fields will be sent to " + social.SHARE_BASE + ":\n")
-    out.write(json.dumps(fields, ensure_ascii=False, indent=2) + "\n")
-    out.flush()
+            _save(preview_path, {"code": code, "digest": digest, "expires": time.time() + PREVIEW_SECONDS})
+        out.write(words.PREVIEW_RECEIPT.format(code=code) + "\n")
+    if not args.confirm:
+        if "midturn" in fields:
+            out.write(words.MIDTURN_NOTE + "\n")
+        out.write(_preview_text(fields))
+        out.flush()
     if args.preview:
         return None
-    if not args.confirm and not _yes(stdin, err, "OK to publish exactly these fields? [y/N] "):
-        out.write("Nothing published. The fallback link and saved PNG are still available.\n")
+    if not args.confirm and _choice(stdin, err, words.CONFIRM_QUESTION, words.CONFIRM_OPTIONS,
+                                    aliases={"yes": 0, "y": 0}) != 0:
+        out.write(words.PUBLISH_DECLINED + "\n")
         return None
     home = location.parent.parent
     with _run_lock(_publication_folder(home)):
         if args.confirm:
             if not preview_path.is_file():
-                raise ValueError("No saved publication preview. Preview the fields and ask for confirmation again.")
+                raise ValueError(words.PREVIEW_MISSING)
             preview = _load(preview_path)
             if (not secrets.compare_digest(args.confirm, preview["code"]) or preview["digest"] != digest
                     or preview["expires"] < time.time()):
-                raise ValueError("Publication preview expired or changed. Preview the new fields and ask for confirmation again.")
+                raise ValueError(words.PREVIEW_CHANGED)
             preview_path.unlink()
         pending = publisher.pending_receipt()
         pending_path = _pending_publication_path(home, pending["request_id"])
@@ -264,16 +267,15 @@ def _publish_card(location, args, out, err, stdin):
                 try:
                     _save(preview_path, preview)
                 except OSError:
-                    raise ValueError(str(error) + " Preview and approve again before retrying; the approval could not be saved.") from None
+                    raise ValueError(str(error) + words.APPROVAL_NOT_SAVED) from None
             raise
         try:
             _save(pending_path, receipt)
             pending_path.replace(_publication_path(home, receipt["id"]))
         except OSError:
-            raise ValueError("The card was published, but its receipt could not be finalized. "
-                             "The deletion receipt is still saved. Run: " + _remove_command(pending["request_id"])) from None
-    out.write("Published card: " + receipt["url"] + "\n")
-    out.write("Remove it with: " + _remove_command(receipt["id"]) + "\n")
+            raise ValueError(words.PUBLISHED_UNFINALIZED.format(command=_remove_command(pending["request_id"]))) from None
+    out.write(words.PUBLISHED.format(url=receipt["url"]) + "\n")
+    out.write(words.REMOVE_WITH.format(command=_remove_command(receipt["id"])) + "\n")
     return receipt["id"]
 
 
@@ -285,7 +287,7 @@ def _unpublish(home, identifier, out):
             path = max([*folder.glob("*.json"), *folder.glob("*.pending"), *folder.parent.glob("recovery-*.json")],
                        key=lambda receipt_path: (receipt_path.stat().st_mtime, receipt_path.name), default=None)
             if path is None:
-                raise ValueError("No saved publication found.")
+                raise ValueError(words.NO_PUBLICATION)
         else:
             path = _publication_path(home, identifier)
             if not path.is_file():
@@ -296,28 +298,28 @@ def _unpublish(home, identifier, out):
             receipt = _load(path)
         except FileNotFoundError:
             if identifier is not None:
-                raise ValueError(f"No saved deletion receipt exists for publication ID {identifier}.") from None
+                raise ValueError(words.NO_DELETION_RECEIPT.format(identifier=identifier)) from None
             raise
         except (OSError, ValueError):
             if path.is_file():
-                raise ValueError("Could not read the deletion receipt." + publisher.RECEIPT_SAVED) from None
+                raise ValueError(words.DELETION_RECEIPT_UNREADABLE + publisher.RECEIPT_SAVED) from None
             raise
         allow_missing_pending = path.stat().st_mtime < time.time() - PENDING_RECEIPT_GRACE_SECONDS
         removed = publisher.unpublish(receipt, allow_missing_pending=allow_missing_pending)
         try:
             path.unlink()
         except OSError:
-            raise ValueError("The published card is gone, but the local deletion receipt could not be removed.") from None
+            raise ValueError(words.REMOVED_RECEIPT_UNCLEARED) from None
         if not removed:
             if identifier is None:
-                out.write("No card was found for the last publication. Nothing else was removed.\n")
-                out.write("To remove an earlier card, run: " + _remove_command("<id>") + "\n")
+                out.write(words.LAST_CARD_MISSING + "\n")
+                out.write(words.REMOVE_EARLIER.format(command=_remove_command("<id>")) + "\n")
             else:
-                out.write("Cleared a pending publication receipt: no card was found.\n")
+                out.write(words.PENDING_CLEARED + "\n")
         elif "request_id" in receipt:
-            out.write("Removed pending publication.\n")
+            out.write(words.PENDING_REMOVED + "\n")
         else:
-            out.write("Removed published card: " + receipt["url"] + "\n")
+            out.write(words.REMOVED.format(url=receipt["url"]) + "\n")
     return 0
 
 
@@ -331,30 +333,36 @@ def _post(location, args, out):
         fields = receipt["card"]
         if (fields["type"] != code or fields["from"] != social.SOURCES[args.source]
                 or fields.get("scores") != scores):
-            raise ValueError("That published link is for a different card. Publish this card or use the fallback link.")
+            raise ValueError(words.DIFFERENT_CARD)
     return social.open_editor(code, args.source, args.destination, location / "card.png", out,
                               scores=scores, image_only=args.image_only, share_link=link,
                               linkedin_fallback=getattr(args, "linkedin_fallback", False))
 
 
 def _terminal_followup(location, out, err, stdin):
-    identifier = None
-    if _yes(stdin, err, "Publish your card and get a link to share? [y/N] "):
-        err.write("Name (optional, Enter to skip): ")
+    choice = _choice(stdin, err, words.PUBLISH_QUESTION, words.PUBLISH_OPTIONS, note=words.PUBLISH_NOTE,
+                     aliases={"anonymous": 0})
+    if choice not in (0, 1):
+        return 0
+    name = place = ""
+    if choice == 1:
+        err.write(words.PROFILE_QUESTION + " ")
         err.flush()
-        name = stdin.readline().strip()
-        err.write("Location (optional, Enter to skip): ")
-        err.flush()
-        city = stdin.readline().strip()
-        options = SimpleNamespace(source="local", name=name, location=city, preview=False, confirm=False)
-        try:
-            identifier = _publish_card(location, options, out, err, stdin)
-        except ValueError as error:
-            err.write(str(error) + "\nUsing the fallback link and saved PNG instead.\n")
-    err.write("Share your card on X or LinkedIn? [x/l/skip] ")
-    err.flush()
-    destination = {"x": "x", "l": "linkedin"}.get(stdin.readline().strip().lower())
-    if destination and _yes(stdin, err, "This shares only what's on your card. OK? [y/N] "):
+        name, _, place = stdin.readline().strip().partition(",")
+        if not name.strip():
+            return 0
+    options = SimpleNamespace(source="local", name=name, location=place, preview=False, confirm=False)
+    try:
+        identifier = _publish_card(location, options, out, err, stdin)
+    except ValueError as error:
+        err.write(str(error) + "\n" + words.USE_FALLBACK + "\n")
+        return 0
+    if not identifier:
+        return 0
+    out.flush()
+    choice = _choice(stdin, err, words.POST_QUESTION, words.POST_OPTIONS, aliases={"x": 0, "l": 1})
+    destination = {0: "x", 1: "linkedin"}.get(choice)
+    if destination:
         options = SimpleNamespace(source="local", destination=destination, image_only=False, published=identifier)
         return _post(location, options, out)
     return 0
@@ -362,11 +370,11 @@ def _terminal_followup(location, out, err, stdin):
 
 def _share(location, stdin, out, err):
     if not stdin.isatty():
-        raise ValueError("Review scores yourself in a terminal; piped sharing is not accepted.")
+        raise ValueError(words.NO_PIPED_SHARING)
     _, scores, _ = _card_result(location)
     line = "\n".join(card.score_lines(scores)) + "\n"
     err.write(line)
-    if _yes(stdin, err, SHARE):
+    if _yes(stdin, err, words.SHARE):
         out.write(line)
     return 0
 
@@ -384,55 +392,49 @@ def _midturn_percentage(rows):
 def _collect(location, home, env, now, out, err):
     for filename in ("card.svg", "card.png", "card.json", "scores.json", "status.txt"):
         (location / filename).unlink(missing_ok=True)
-    rows, _ = sessions.collect(home, env, now, cache_path=location.parent / "session-summaries.cache", err=err)
-    shares = card.shares(sessions.local_label(row) for row in rows)
-    if len(rows) < MIN_CARD:
-        message = f"Only {len(rows)} typed sessions found; need at least {MIN_CARD}. No card made.\n"
+    progress = report.Progress(err)
+    try:
+        rows, stats = sessions.collect(home, env, now, cache_path=location.parent / "session-summaries.cache", err=err,
+                                       progress=progress)
+        seconds = progress.finish(stats.get("files_seen", 0), len(rows))
+        labels = [sessions.local_label(row) for row in rows]
+        shares = [progress.axis(index, labels) for index in range(len(card.AXES))] if len(rows) >= MIN_CARD else None
+    finally:
+        progress.end_line()
+    if shares is None:
+        message = words.TOO_FEW.format(count=len(rows), minimum=MIN_CARD)
     elif not shares[0][1]:
-        message = NO_BUILD_EVIDENCE
+        message = words.NO_BUILD_EVIDENCE
     else:
         scores = card.percentages(shares)
         code = card.type_for(scores)
         _write(location / "card.svg", card.svg(code, scores=scores))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
-                                      "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows)})
+                                      "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows),
+                                      "seconds": seconds})
         return _show_result(location, out)
     folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
-    err.write(message + "Read: " + ", ".join(_path_text(path, home) for path in folders) + "\n" + MORE_FOLDERS + "\n")
+    err.write(message + "\n" + words.READ_FOLDERS.format(folders=", ".join(
+        _path_text(path, home) for path in folders)) + "\n" + words.MORE_FOLDERS + "\n")
     err.flush()
     return 1
 
 
-def _agent_run(args, home, location, folders, env, now, out, err):
-    consent_path = location / "consent.json"
-    if args.action == "finish":
-        return _show_result(location, out)
-    fingerprint = _fingerprint(folders)
-    if args.action == "notice":
-        code = secrets.token_hex(5)
-        _save(consent_path, {"code": code, "expires": now + CONSENT_SECONDS, "folders": fingerprint, "method": card.METHOD})
-        out.write(_notice(location, folders, args.agent))
-        out.write(f"Consent code: {code}\nRead logs and score on this laptop? Say yes to continue.\n")
-        return 0
-    if not consent_path.is_file():
-        raise ValueError("No fresh consent code. Start again with a fresh notice.")
-    consent = _load(consent_path)
-    if not isinstance(consent, dict) or consent.get("method") != card.METHOD:
-        raise ValueError(FRESH_NOTICE)
-    if (consent["expires"] < now or consent["folders"] != fingerprint
-            or not args.code.isascii() or not secrets.compare_digest(consent["code"], args.code)):
-        raise ValueError("Consent expired, did not match, or the log folders changed. Start again with a fresh notice.")
-    consent_path.unlink()
-    return _collect(location, home, env, now, out, err)
-
-
 def run(args, now, out, err, env, stdin):
+    action = args.action
     home = Path(env.get("HOME") or str(Path.home())).absolute()
     agent = args.agent
-    action = args.action
     root = home / ".usagectl-persona"
     location = root / (args.source if action in ("share", "post", "publish", "copy-card") else agent or "local")
     try:
+        if action == "notice":
+            out.write(_notice(location, sessions.roots(home, env), agent))
+            return 0
+        if action == "report":
+            code, _, result = _card_result(location)
+            _write(args.html, report.html(code, result["shares"], result.get("seconds")))
+            out.write(words.HTML_SAVED.format(path=args.html) + "\n")
+            return 0
         _remove_legacy_runs(root)
         if action == "share":
             return _share(location, stdin, out, err)
@@ -447,25 +449,17 @@ def run(args, now, out, err, env, stdin):
             return 0
         if action == "unpublish":
             return _unpublish(home, args.publication_id, out)
-        if bool(action) != bool(agent):
-            raise ValueError("Use 'persona' for a terminal run or select --agent for the skill workflow.")
-        folders = sessions.roots(home, env)
-        if not agent:
-            err.write(_notice(location, folders))
-            if not _yes(stdin, err, "Read logs and continue? [y/N] "):
-                err.write("No logs read.\n")
-                return 1
-            with _run_lock(location):
-                status = _collect(location, home, env, now, out, err)
-            return _terminal_followup(location, out, err, stdin) if status == 0 else status
         with _run_lock(location):
-            return _agent_run(args, home, location, folders, env, now, out, err)
+            if action == "finish":
+                return _show_result(location, out)
+            status = _collect(location, home, env, now, out, err)
+        return _terminal_followup(location, out, err, stdin) if status == 0 and not agent and stdin.isatty() else status
     except (OSError, KeyError, TypeError, json.JSONDecodeError):
-        err.write("Persona could not read or save local data. Check file permissions and start again.\n")
+        err.write(words.LOCAL_DATA_ERROR + "\n")
         return 1
     except ValueError as error:
         err.write(str(error) + "\n")
         return 1
     except subprocess.CalledProcessError:
-        err.write("Could not open the post editor or copy to the clipboard. Your saved card is unchanged.\n")
+        err.write(words.EDITOR_ERROR + "\n")
         return 1

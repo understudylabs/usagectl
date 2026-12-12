@@ -125,19 +125,23 @@ a playful snapshot, not a personality test.
 - **Codex:** install the standalone skill with `DISABLE_TELEMETRY=1 npx --yes skills add understudylabs/usagectl --skill persona --agent codex --global --yes`, then pick `persona` in `/skills` or use `$persona`.
 - **Terminal:** run `uvx usagectl persona`.
 
-Persona waits for your consent, then reads Claude Code and Codex messages,
-tool activity and session metadata. Fixed rules score every typed session in the
+Starting Persona reads Claude Code and Codex messages, tool activity and
+session metadata. Fixed rules score every typed session in the
 last 90 days on your laptop; at least 20 are needed for a card. The same sessions
 produce the same type and scores in the terminal and either skill. Persona sends
 no session text to a model or to Orchestra. In the skill, the instrument and four
 scores appear in the chat, where your agent's provider can see those results.
+To see what Persona reads without opening any sessions, run `uvx usagectl persona notice`.
 Card files and scores are saved under `~/.usagectl-persona/`.
-After consent, Persona saves a private cache keyed by log file path. It stores session IDs, counts, categories,
+Persona saves a private cache keyed by log file path. It stores session IDs, counts, categories,
 timestamps, and short digests, but no message text. Delete `~/.usagectl-persona/session-summaries.cache` to clear it.
 If Orca recorded which bot chat launched a worker, that worker's changes count toward the bot chat's Builder score.
 
-Share `card.png`: it shows only your instrument type and its four letters.
-The skill displays it in chat when the client supports inline images. You can
+Persona shows a plain-text report with an instrument drawing, the four scales,
+counts, and cutoffs. The skill shows a self-contained HTML report in Orca or
+the plain-text report and card image in other chats. To save an HTML copy of
+your terminal result, run `uvx usagectl persona report --html my-instrument.html`.
+Share `card.png`: it shows only your instrument type and its four letters. You can
 optionally publish the card at `https://instruments.orchestra.ai`, adding a name and location
 (each optional). Persona shows the exact fields and waits for your confirmation
 before sending them and returns a short card address such as `https://instruments.orchestra.ai/tavok`.
@@ -151,7 +155,8 @@ so you can remove the card even if publication cannot be confirmed.
 Then you can open an X or LinkedIn post editor. Nothing posts automatically.
 On macOS, X also copies the standard instrument PNG: paste it with Cmd+V and
 check that the card is visible before posting. LinkedIn may need the same
-clipboard fallback. A declined or offline publication uses a /c fallback link.
+clipboard fallback. If you want to open a post editor later without publishing a
+card, `uvx usagectl persona post --to x` uses a fallback link.
 Persona never asks for an email address.
 Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
@@ -820,19 +825,21 @@ Grok models at OpenRouter's.
 
 - **Offline reports, no telemetry.** Reports run with networking modules blocked in tests.
   `usagectl otel serve` only listens, on 127.0.0.1 by default, and keeps token counts only
-  (see [OpenTelemetry](#-otel)). Persona publication is a separate opt-in: only
-  `persona publish` and `persona unpublish` contact the configured share site, after
-  confirmation. A social-sharing command opens your browser; you choose whether to post.
+  (see [OpenTelemetry](#-otel)). Persona scoring sends nothing off the laptop.
+  Publishing is separate: `persona publish` sends only the result you approve,
+  never sessions. `persona unpublish` contacts the share site to delete a card.
+  A social-sharing command opens your browser; you choose whether to post.
 - **Reports use token counts and metadata only.** The usage reports read usage numbers,
   model names, timestamps, directories and branches, not prompt, reply or tool text.
   [Persona](#persona-find-your-coding-instrument), and only Persona, reads the messages
-  you typed, only after you say yes. Scoring is local; the skill displays only your
-  result in chat, not session text.
+  you typed along with tool activity and session metadata when you run it. Scoring
+  is local; the skill displays only your result in chat, not session text.
 - **Git, read-only and local.** Only `prs --stats` runs `git log` on the default branch of
   the clones your calls ran in, and keeps the PR number and date of merge and squash commits.
   It never fetches.
-- **Orca's database is read-only, two fields.** Only the session id and the chat name are
-  read, and only automation names (`<automation> run <N>`) are kept or shown.
+- **Orca's database is read-only.** Usage reports look up session IDs and chat names
+  for origin attribution and keep only automation names (`<automation> run <N>`).
+  Persona also uses local dispatch and session IDs and timestamps to link worker builds.
 - **Side files, one field or three.** Antigravity's conversation summaries give only the
   workspace folder, the parent conversation and the source (never titles or previews);
   Copilot CLI's `workspace.yaml` gives only `client_name`; Grok Build's `summary.json` gives

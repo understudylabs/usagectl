@@ -465,7 +465,7 @@ class PublishTest(unittest.TestCase):
                 self.assertIn("HTTP 200", error)
                 self.assertIn("Your card may already be public", error)
                 self.assertIn("Do not publish it again", error)
-                self.assertIn("uvx usagectl@0.6.1 persona unpublish", error)
+                self.assertIn(f"uvx usagectl@{__version__} persona unpublish", error)
                 self.assertNotIn("Traceback", output + error)
                 self.assertNotIn("private", output + error)
                 self.assertFalse(path.exists())
