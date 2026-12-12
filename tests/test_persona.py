@@ -973,6 +973,24 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
             self.assertEqual(row["injected_turns"], 1)
             self.assertFalse(row["redirected"])
 
+    def test_codex_followups_inside_an_open_turn_count_once(self):
+        def event(kind, **payload):
+            return {"type": "event_msg", "payload": {"type": kind, **payload}}
+
+        write(self.home / ".codex/sessions/palette.jsonl", [
+            event("task_started"), event("item_completed", item={"type": "UserMessage"}),
+            codex_user("List the colors in the sample palette."),
+            event("item_completed", item={"type": "Reasoning"}),
+            codex_user("The sample chart is in the fixture."), event("item_completed", item={"type": "UserMessage"}),
+            codex_user("Stop hook feedback: check the chart before finishing."),
+            event("task_complete"), codex_user("The chart has a second page."), event("turn_started"),
+            codex_user("List the shapes in the sample chart."), event("turn_aborted"),
+            codex_user("The chart uses standard shapes."),
+        ])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        row, = rows
+        self.assertEqual((row["turns"], row["mid_turns"], row["injected_turns"]), (5, 1, 1))
+
     def test_queued_prompt_counts_for_steering_and_activity_at_its_timestamp(self):
         stamp = NOW - 1800
         path = self.home / ".claude/projects/example/palette.jsonl"
