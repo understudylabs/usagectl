@@ -52,7 +52,8 @@ class PublishTest(unittest.TestCase):
             self.assertEqual((status, error), (0, ""))
             self.assertEqual(json.loads(preview[preview.index("{"):]),
                              {"instrument": "violin", "type": "BPCS", "from": "terminal",
-                              "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "name": "QA"})
+                              "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "name": "QA", "midturn": 100})
+            self.assertIn("sent to https://instruments.orchestra.ai:", preview)
             result = self.command("persona", "publish", stdin="yes\n")
             self.assertIn("piped consent is not accepted", result[2])
             self.assertIn("Nothing published", result[1])
@@ -62,33 +63,78 @@ class PublishTest(unittest.TestCase):
     def test_publish_receipt_is_private_and_never_prints_token(self, opener):
         token = "made-up-delete-token-for-tests"
         response = opener.return_value.open.return_value.__enter__.return_value
-        response.read.return_value = json.dumps({"id": "test-card", "url": social.SHARE_BASE + "/p/test-card",
+        response.status = 201
+        response.read.return_value = json.dumps({"id": "tavok", "url": social.SHARE_BASE + "/tavok",
                                                "delete_token": token}).encode()
         status, output, error = self.confirm()
         self.assertEqual((status, error), (0, ""))
-        self.assertIn("/p/test-card", output)
-        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish -- test-card", output)
-        self.assertNotIn(token, output)
-        path = self.home / ".usagectl-persona/published/test-card.json"
+        self.assertIn("Published card: https://instruments.orchestra.ai/tavok", output)
+        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish -- tavok", output)
+        self.assertNotIn(token, output + error)
+        path = self.home / ".usagectl-persona/published/tavok.json"
         self.assertEqual(json.loads(path.read_text())["delete_token"], token)
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.full_url, "https://instruments.orchestra.ai/api/publish")
         self.assertEqual(json.loads(request.data), {"instrument": "violin", "type": "BPCS", "from": "terminal",
-                                                    "method": "instrument-local-v3", "scores": [100, 0, 100, 0]})
+                                                    "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "midturn": 100})
+        opener.assert_called_with(publisher._NoRedirect)
         issued = social.SHARE_BASE
         with patch.object(social, "SHARE_BASE", "https://next.example.invalid"):
             with patch.object(social, "open_editor", return_value=0) as editor:
-                self.assertEqual(self.command("persona", "post", "--to", "x", "--published", "test-card")[0], 0)
-                self.assertEqual(editor.call_args.kwargs["share_link"], issued + "/p/test-card")
+                self.assertEqual(self.command("persona", "post", "--to", "x", "--published", "tavok")[0], 0)
+                self.assertEqual(editor.call_args.kwargs["share_link"], issued + "/tavok")
             response.status = 204
-            response.geturl.return_value = issued + "/api/publish/test-card"
+            response.geturl.return_value = issued + "/api/publish/tavok"
             self.assertEqual(self.command("persona", "unpublish")[0], 0)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "DELETE")
-        self.assertEqual(request.full_url, issued + "/api/publish/test-card")
+        self.assertEqual(request.full_url, issued + "/api/publish/tavok")
         self.assertEqual(request.get_header("Authorization"), "Bearer " + token)
         self.assertFalse(path.exists())
+
+    @patch.object(publisher, "build_opener")
+    def test_preview_addresses_keep_working_for_publication_sharing_and_removal(self, opener):
+        origin = "https://orchestra-instrument-preview.vercel.app"
+        response = opener.return_value.open.return_value.__enter__.return_value
+        for identifier in ("mizel", "ABcdEF12_34-567890Test"):
+            with self.subTest(identifier=identifier):
+                url = origin + "/p/" + identifier
+                response.status = 201
+                response.read.return_value = json.dumps({"id": identifier, "url": url,
+                                                         "delete_token": "made-up-delete-token-for-tests"}).encode()
+                status, output, error = self.confirm()
+                self.assertEqual((status, error), (0, ""))
+                self.assertIn("Published card: " + url, output)
+                with patch.object(social, "open_editor", return_value=0) as editor:
+                    self.assertEqual(self.command("persona", "post", "--to", "x", "--published", identifier)[0], 0)
+                    self.assertEqual(editor.call_args.kwargs["share_link"], url)
+                response.status = 204
+                response.geturl.return_value = origin + "/api/publish/" + identifier
+                self.assertEqual(self.command("persona", "unpublish", identifier)[0], 0)
+                request = opener.return_value.open.call_args.args[0]
+                self.assertEqual((request.get_method(), request.full_url), ("DELETE", response.geturl.return_value))
+                self.assertFalse(persona._publication_path(self.home, identifier).exists())
+
+    @patch.object(publisher, "build_opener")
+    def test_publication_response_addresses(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 201
+        fields = publisher.payload("BPCS", "local")
+        for identifier, suffix, valid in (("a2b3c", "/a2b3c", True), ("abcd", "/abcd", False),
+                                          ("abcdef", "/abcdef", False), ("ab_cd", "/ab_cd", False),
+                                          ("tavok", "/p/tavok", False), ("tavok", "/tavok?ref=test", False),
+                                          ("tavok", "/mizel", False)):
+            with self.subTest(identifier=identifier, suffix=suffix):
+                url = social.SHARE_BASE + suffix
+                response.read.return_value = json.dumps({"id": identifier, "url": url,
+                                                         "delete_token": "made-up-delete-token-for-tests"}).encode()
+                if valid:
+                    self.assertEqual(publisher.publish(fields)["url"], url)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Could not confirm publication"):
+                        publisher.publish(fields)
 
     def save_deletion_receipt(self, url):
         receipt = {"id": "test-card", "url": url, "delete_token": "made-up-delete-token-for-tests"}
@@ -199,16 +245,20 @@ class PublishTest(unittest.TestCase):
         token = re.search(r"Preview receipt: (\w+)", preview)[1]
         path = self.home / ".usagectl-persona/local/card.json"
         original = path.read_text()
-        changed = json.loads(original)
-        changed["shares"][0][0] = 19
-        path.write_text(json.dumps(changed))
-        result = self.command("persona", "publish", "--name", "QA", "--confirm", token)
-        self.assertEqual(result[0], 1)
-        self.assertIn("changed", result[2])
+        shares = json.loads(original)["shares"]
+        shares[0][0] -= 1
+        for field, value in (("shares", shares), ("midturn", 99)):
+            with self.subTest(field=field):
+                changed = json.loads(original)
+                changed[field] = value
+                path.write_text(json.dumps(changed))
+                result = self.command("persona", "publish", "--name", "QA", "--confirm", token)
+                self.assertEqual(result[0], 1)
+                self.assertIn("changed", result[2])
         opener.assert_not_called()
         path.write_text(original)
         response = opener.return_value.open.return_value.__enter__.return_value
-        response.read.return_value = json.dumps({"id": "consent-card", "url": social.SHARE_BASE + "/p/consent-card",
+        response.read.return_value = json.dumps({"id": "navel", "url": social.SHARE_BASE + "/navel",
                                                "delete_token": "made-up-delete-token-for-tests"}).encode()
         self.assertEqual(self.command("persona", "publish", "--name", "QA", "--confirm", token)[0], 0)
         self.assertEqual(self.command("persona", "publish", "--name", "QA", "--confirm", token)[0], 1)
@@ -225,7 +275,7 @@ class PublishTest(unittest.TestCase):
         opener.assert_not_called()
 
     def test_receipt_write_failure_rolls_back_and_retains_recovery_if_needed(self):
-        receipt = {"id": "---", "url": social.SHARE_BASE + "/p/---", "delete_token": "made-up-delete-token-for-tests",
+        receipt = {"id": "---", "url": publisher.PREVIEW_BASE + "/p/---", "delete_token": "made-up-delete-token-for-tests",
                    "card": publisher.payload("BPCS", "local", [100, 0, 100, 0])}
         for rollback_fails in (False, True):
             with self.subTest(rollback_fails=rollback_fails):
@@ -252,7 +302,7 @@ class PublishTest(unittest.TestCase):
     def test_unrecoverable_disk_failure_prints_id_and_operator_steps_only(self):
         _, preview, _ = self.command("persona", "publish", "--preview")
         code = re.search(r"Preview receipt: (\w+)", preview)[1]
-        receipt = {"id": "disk-card", "url": social.SHARE_BASE + "/p/disk-card",
+        receipt = {"id": "disk-card", "url": publisher.PREVIEW_BASE + "/p/disk-card",
                    "delete_token": "made-up-delete-token-for-tests"}
         with patch.object(publisher, "publish", return_value=receipt), \
                 patch.object(persona, "_save", side_effect=OSError("disk full")), \
@@ -277,6 +327,32 @@ class PublishTest(unittest.TestCase):
         _, preview, _ = self.command("persona", "publish", "--preview")
         self.assertEqual(json.loads(preview[preview.index("{"):])["scores"], [100, 0, 100, 0])
         self.assertEqual(publisher.payload("BPCM", "local", [70, 20, None, 80])["scores"], [70, 20, None, 80])
+
+    def test_midturn_preview_counts_each_multi_message_session_once(self):
+        solo = {"turns": 1, "interrupts": 1, "redirected": 0, "mid_turns": 1, "linked_build": True,
+                "tools": {"write": 1}, "active_seconds": 30}
+        paired = dict(solo, turns=2, interrupts=0, mid_turns=0)
+        for rows, expected, controller in (
+                ([solo] * 20, None, None),
+                ([paired] * 2 + [solo] * 18, 0, 0),
+                ([dict(paired, mid_turns=2), paired, paired] + [solo] * 17, 33, 0),
+                ([dict(paired, redirected=1), dict(paired, interrupts=1, mid_turns=2), paired] + [solo] * 17, 67, 67)):
+            with self.subTest(midturn=expected), patch.object(persona.sessions, "collect", return_value=(rows, {})):
+                self.assertEqual(self.command("persona", stdin="yes\n", terminal=True)[0], 0)
+                status, preview, error = self.command("persona", "publish", "--preview")
+                self.assertEqual((status, error), (0, ""))
+                fields = json.loads(preview[preview.index("{"):])
+                self.assertEqual(fields["midturn"], expected)
+                self.assertEqual(fields["scores"][2], controller)
+
+    def test_saved_card_without_calibration_can_still_be_previewed(self):
+        path = self.home / ".usagectl-persona/local/card.json"
+        saved = json.loads(path.read_text())
+        del saved["midturn"]
+        path.write_text(json.dumps(saved))
+        status, preview, error = self.command("persona", "publish", "--preview")
+        self.assertEqual((status, error), (0, ""))
+        self.assertNotIn("midturn", json.loads(preview[preview.index("{"):]))
 
     @patch.object(publisher, "build_opener")
     def test_rate_limit_explains_retry_after_without_echoing_server_text(self, opener):
@@ -309,7 +385,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(opener.return_value.open.call_count, 1)
         opener.return_value.open.side_effect = None
         response = opener.return_value.open.return_value.__enter__.return_value
-        response.read.return_value = json.dumps({"id": "retry-card", "url": social.SHARE_BASE + "/p/retry-card",
+        response.read.return_value = json.dumps({"id": "mavok", "url": social.SHARE_BASE + "/mavok",
                                                "delete_token": "made-up-delete-token-for-tests"}).encode()
         self.assertEqual(self.command("persona", "publish", "--confirm", code)[0], 0)
         self.assertFalse(path.exists())
@@ -318,7 +394,7 @@ class PublishTest(unittest.TestCase):
     @patch.object(publisher, "build_opener")
     def test_other_publish_errors_give_status_and_a_plain_next_step(self, opener):
         for status, action in ((400, "Check the previewed fields"), (422, "Check the previewed fields"),
-                               (403, "try again later"), (503, "check the wall")):
+                               (403, "try again later"), (503, "Check the card address")):
             with self.subTest(status=status):
                 opener.return_value.open.side_effect = HTTPError("https://example.invalid", status, "private response", {}, None)
                 with self.assertRaises(ValueError) as raised:
@@ -330,7 +406,7 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             publisher.publish(publisher.payload("BPCM", "codex"))
         self.assertIn("no HTTP response", str(raised.exception))
-        self.assertIn("check the wall", str(raised.exception))
+        self.assertIn("Check the card address", str(raised.exception))
         self.assertNotIn("private connection detail", str(raised.exception))
 
     @patch.object(publisher, "build_opener")
@@ -353,11 +429,9 @@ class PublishTest(unittest.TestCase):
                 self.assertIn("HTTP 200", error)
                 self.assertIn("Your card may already be public", error)
                 self.assertIn("do not retry automatically", error)
-                self.assertIn(social.SHARE_BASE + "/wall", error)
-                self.assertIn("No delete key was saved", error)
-                self.assertIn("unpublish cannot remove it", error)
-                self.assertIn("copy its page link", error)
-                self.assertIn("ask the share-site operator to remove it", error)
+                self.assertIn("Check the card address if you have it", error)
+                self.assertIn("uvx usagectl persona unpublish", error)
+                self.assertIn("No deletion receipt was saved", error)
                 self.assertNotIn("Traceback", output + error)
                 self.assertNotIn("private", output + error)
                 self.assertFalse(path.exists())

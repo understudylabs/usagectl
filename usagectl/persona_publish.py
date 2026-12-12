@@ -1,4 +1,4 @@
-"""Explicitly opted-in publication of public card fields; never session data."""
+"""Explicitly opted-in publication of card fields; never session logs."""
 
 import json
 import re
@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from . import persona_social as social
 
 RECEIPT_SAVED = " The deletion receipt is still saved."
+PREVIEW_BASE = "https://orchestra-instrument-preview.vercel.app"
 
 
 class RateLimited(ValueError):
@@ -50,9 +51,8 @@ def payload(code, source, scores=None, name="", location=""):
 def _uncertain(status):
     detail = f"HTTP {status}" if status != "unknown" else "no HTTP response"
     return (f"Could not confirm publication ({detail}). Your card may already be public; do not retry automatically.\n"
-            f"To check the wall, open {social.SHARE_BASE}/wall and look for your card. "
-            "No delete key was saved for this attempt, so usagectl persona unpublish cannot remove it. "
-            "If you find it, copy its page link and ask the share-site operator to remove it.")
+            "Check the card address if you have it, or run `uvx usagectl persona unpublish` later if you have a saved receipt. "
+            "No deletion receipt was saved for this attempt.")
 
 
 def publish(fields):
@@ -90,10 +90,13 @@ def publish(fields):
         social.publication_id(identifier)
     except ValueError:
         raise ValueError(invalid) from None
+    url = result.get("url")
+    short_address = url == social.SHARE_BASE + "/" + identifier and re.fullmatch(r"[A-Za-z0-9]{5}", identifier)
+    legacy_address = url == PREVIEW_BASE + "/p/" + identifier
     if (not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{16,512}", token)
-            or result.get("url") != social.SHARE_BASE + "/p/" + identifier):
+            or not (short_address or legacy_address)):
         raise ValueError(invalid)
-    return {"id": identifier, "url": result["url"], "delete_token": token, "card": fields}
+    return {"id": identifier, "url": url, "delete_token": token, "card": fields}
 
 
 def _https_origin(url):

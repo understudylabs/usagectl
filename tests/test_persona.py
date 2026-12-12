@@ -226,7 +226,7 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(outputs, [["The Violin · BPCS · Strings", "Builder 100%", "Pair 100%",
                                     "Controller 100%", "Sprinter 100%"]] * 3)
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
-                                    "shares": [[180, 180], [0, 180], [180, 180], [0, 180]]}] * 3)
+                                    "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
 
     def test_finish_restores_the_png_without_rescanning(self):
         write_sessions(self.home, 20)
@@ -261,7 +261,7 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(json.loads((self.location / "card.json").read_text())["shares"][2], [0, 0])
         axis = scale_rows((self.location / "card.svg").read_text())[2]
         self.assertIsNone(axis.find(f"{SVG_NS}circle"))
-        self.assertEqual(persona._public_result(self.location)[1][2], None)
+        self.assertIsNone(persona._card_result(self.location)[1][2])
 
     def test_share_reads_the_same_saved_scores_after_confirmation(self):
         write_sessions(self.home, 20)

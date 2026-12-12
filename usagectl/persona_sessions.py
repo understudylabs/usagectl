@@ -809,10 +809,13 @@ def length_label(row):
     return "M" if row["active_seconds"] >= 600 or row["turns"] >= 8 else "S"
 
 
+def steered(row):
+    return bool(row["interrupts"] or row["redirected"])
+
+
 def local_label(row):
     turns = row["turns"]
     build = bool(row.get("linked_build")) or _build(row)
     pair = turns > 1
-    steered = row["interrupts"] or row["redirected"]
-    return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (
-        length_label(row))
+    steering = "-" if not pair else "C" if steered(row) else "F"
+    return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + steering + length_label(row)

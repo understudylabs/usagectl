@@ -17,7 +17,6 @@ from . import persona_sessions as sessions
 from . import persona_social as social
 
 MIN_CARD = 20
-HOODIE_URL = "https://HOODIE_URL_TBD"
 NO_BUILD_EVIDENCE = "Builder: not enough to measure. No typed sessions recorded tool calls. No card made.\n"
 MORE_FOLDERS = ("Sessions in other folders? Set CLAUDE_CONFIG_DIR or CODEX_HOME to a comma-separated list of "
                 "folders, including the ones above, and run again.")
@@ -46,7 +45,7 @@ def add_parser(sub):
     post.add_argument("--linkedin-fallback", action="store_true", help="try LinkedIn's share-offsite editor instead")
     clipboard = actions.add_parser("copy-card", help="copy the standard PNG on macOS, or print its path")
     clipboard.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
-    publish = actions.add_parser("publish", help="opt in to publishing only the public card fields to the wall")
+    publish = actions.add_parser("publish", help="publish a card after approving the outgoing fields")
     publish.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     publish.add_argument("--name", default="")
     publish.add_argument("--location", default="")
@@ -150,14 +149,8 @@ def _fingerprint(folders):
     return hashlib.sha256(json.dumps(folders).encode()).hexdigest()
 
 
-def _hoodie_line(instrument, source):
-    if not HOODIE_URL or "TBD" in HOODIE_URL:
-        return ""
-    return (f"Claim a limited edition anti ai ai club hoodie: {HOODIE_URL}"
-            f"?from={social.SOURCES[source]}#{social.slug(instrument)}\n")
-
-
-def _show_result(location, code, scores, out):
+def _show_result(location, out):
+    code, scores, _ = _card_result(location)
     name, _ = card.TYPES[code]
     lines = [f"The {name} · {code} · {card.FAMILIES[code[:2]]}", *card.score_lines(scores)]
     try:
@@ -166,12 +159,12 @@ def _show_result(location, code, scores, out):
         lines.append("No PNG saved. The SVG is still available.")
     else:
         lines.append(f"PNG: {_folder_text(location)}/card.png")
-    out.write("\n".join(lines) + "\n" + _hoodie_line(name, location.name))
+    out.write("\n".join(lines) + "\n")
     out.flush()
     return 0
 
 
-def _public_result(location):
+def _card_result(location):
     path = location / "card.json"
     if not path.is_file():
         if (location / "scores.json").is_file():
@@ -194,7 +187,7 @@ def _public_result(location):
     code = card.type_for(scores)
     if code != result.get("type"):
         raise ValueError("The saved Persona type does not match its scores. Run Persona again.")
-    return code, scores
+    return code, scores, result
 
 
 def _publication_folder(home):
@@ -213,8 +206,13 @@ def _remove_command(identifier):
 def _publish_card(location, args, out, err, stdin):
     # Import the network client only for an explicit publish action.
     from . import persona_publish as publisher
-    code, scores = _public_result(location)
+    code, scores, result = _card_result(location)
     fields = publisher.payload(code, args.source, scores, args.name, args.location)
+    if "midturn" in result:
+        midturn = result["midturn"]
+        if midturn is not None and (type(midturn) is not int or not 0 <= midturn <= 100):
+            raise ValueError("Invalid saved Persona calibration. Run Persona again.")
+        fields["midturn"] = midturn
     digest = hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     preview_path = location / "publish-preview.json"
     if args.preview:
@@ -222,7 +220,7 @@ def _publish_card(location, args, out, err, stdin):
         with _run_lock(_publication_folder(location.parent.parent)):
             _save(preview_path, {"code": code, "digest": digest, "expires": time.time() + CONSENT_SECONDS})
         out.write("Preview receipt: " + code + "\n")
-    out.write("Exactly these fields will be published to " + social.SHARE_BASE + "/wall:\n")
+    out.write("Exactly these fields will be sent to " + social.SHARE_BASE + ":\n")
     out.write(json.dumps(fields, ensure_ascii=False, indent=2) + "\n")
     out.flush()
     if args.preview:
@@ -305,7 +303,7 @@ def _unpublish(home, identifier, out):
 
 
 def _post(location, args, out):
-    code, scores = _public_result(location)
+    code, scores, _ = _card_result(location)
     link = None
     if args.published and not args.image_only:
         from . import persona_publish as publisher
@@ -322,7 +320,7 @@ def _post(location, args, out):
 
 def _terminal_followup(location, out, err, stdin):
     identifier = None
-    if _yes(stdin, err, "Publish your card to the wall and get a link to share? [y/N] "):
+    if _yes(stdin, err, "Publish your card and get a link to share? [y/N] "):
         err.write("Name (optional, Enter to skip): ")
         err.flush()
         name = stdin.readline().strip()
@@ -346,12 +344,22 @@ def _terminal_followup(location, out, err, stdin):
 def _share(location, stdin, out, err):
     if not stdin.isatty():
         raise ValueError("Review scores yourself in a terminal; piped sharing is not accepted.")
-    _, scores = _public_result(location)
+    _, scores, _ = _card_result(location)
     line = "\n".join(card.score_lines(scores)) + "\n"
     err.write(line)
     if _yes(stdin, err, SHARE):
         out.write(line)
     return 0
+
+
+def _midturn_percentage(rows):
+    paired = 0
+    stepped_in = 0
+    for row in rows:
+        if row["turns"] > 1:
+            paired += 1
+            stepped_in += bool(sessions.steered(row) or row.get("mid_turns", 0))
+    return card.percentages([(stepped_in, paired)])[0]
 
 
 def _collect(location, home, env, now, out, err):
@@ -368,8 +376,8 @@ def _collect(location, home, env, now, out, err):
         code = card.type_for(scores)
         _write(location / "card.svg", card.svg(code, scores=scores))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
-                                      "lines": list(card.REFERENCE_LINES)})
-        return _show_result(location, *_public_result(location), out)
+                                      "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows)})
+        return _show_result(location, out)
     folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
     err.write(message + "Read: " + ", ".join(_path_text(path, home) for path in folders) + "\n" + MORE_FOLDERS + "\n")
     err.flush()
@@ -379,7 +387,7 @@ def _collect(location, home, env, now, out, err):
 def _agent_run(args, home, location, folders, env, now, out, err):
     consent_path = location / "consent.json"
     if args.action == "finish":
-        return _show_result(location, *_public_result(location), out)
+        return _show_result(location, out)
     fingerprint = _fingerprint(folders)
     if args.action == "notice":
         code = secrets.token_hex(5)
@@ -412,7 +420,7 @@ def run(args, now, out, err, env, stdin):
         if action == "post":
             return _post(location, args, out)
         if action == "copy-card":
-            code, _ = _public_result(location)
+            code, _, _ = _card_result(location)
             social.local_card(code, out)
             return 0
         if action == "publish":
