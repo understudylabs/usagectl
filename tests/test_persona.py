@@ -226,7 +226,7 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(outputs, [["The Violin · BPCS · Strings", "Builder 100%", "Pair 100%",
                                     "Controller 100%", "Sprinter 100%"]] * 3)
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
-                                    "shares": [[180, 180], [0, 180], [180, 180], [0, 180]]}] * 3)
+                                    "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
 
     def test_finish_restores_the_png_without_rescanning(self):
         write_sessions(self.home, 20)
@@ -261,7 +261,7 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(json.loads((self.location / "card.json").read_text())["shares"][2], [0, 0])
         axis = scale_rows((self.location / "card.svg").read_text())[2]
         self.assertIsNone(axis.find(f"{SVG_NS}circle"))
-        self.assertEqual(persona._public_result(self.location)[1][2], None)
+        self.assertIsNone(persona._card_result(self.location)[1][2])
 
     def test_share_reads_the_same_saved_scores_after_confirmation(self):
         write_sessions(self.home, 20)
@@ -972,6 +972,24 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
             self.assertEqual(row["turns"], 1)
             self.assertEqual(row["injected_turns"], 1)
             self.assertFalse(row["redirected"])
+
+    def test_codex_followups_inside_an_open_turn_count_once(self):
+        def event(kind, **payload):
+            return {"type": "event_msg", "payload": {"type": kind, **payload}}
+
+        write(self.home / ".codex/sessions/palette.jsonl", [
+            event("task_started"), event("item_completed", item={"type": "UserMessage"}),
+            codex_user("List the colors in the sample palette."),
+            event("item_completed", item={"type": "Reasoning"}),
+            codex_user("The sample chart is in the fixture."), event("item_completed", item={"type": "UserMessage"}),
+            codex_user("Stop hook feedback: check the chart before finishing."),
+            event("task_complete"), codex_user("The chart has a second page."), event("turn_started"),
+            codex_user("List the shapes in the sample chart."), event("turn_aborted"),
+            codex_user("The chart uses standard shapes."),
+        ])
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        row, = rows
+        self.assertEqual((row["turns"], row["mid_turns"], row["injected_turns"]), (5, 1, 1))
 
     def test_queued_prompt_counts_for_steering_and_activity_at_its_timestamp(self):
         stamp = NOW - 1800

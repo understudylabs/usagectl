@@ -442,6 +442,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
     machine_opened = False
     machine_session = bool(directory_parent)
     injected_turns = 0
+    codex_turn_open = codex_turn_has_input = False
     for row in _session_rows(path, reader):
         kind = row.get("type")
         stamp = parse_ts(row.get("timestamp"))
@@ -529,6 +530,11 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
                 after_interrupt |= bool(refusals)
         else:
             item = payload.get("type")
+            if kind == "event_msg" and item in ("task_started", "turn_started"):
+                codex_turn_open = True
+                codex_turn_has_input = False
+            elif kind == "event_msg" and item in ("task_complete", "turn_complete", "turn_aborted"):
+                codex_turn_open = codex_turn_has_input = False
             if kind == "session_meta":
                 meta = payload
                 session_id = meta.get("id") or meta.get("session_id") or session_id
@@ -623,7 +629,8 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
                 else:
                     redirected |= after_interrupt or _redirected(text, asked)
                 turns += 1
-                mid_turns += mid_turn is not None
+                mid_turns += mid_turn is not None or codex_turn_has_input
+                codex_turn_has_input = codex_turn_open
                 asked = after_interrupt = False
         if (not is_claude or not sidechain or directory_parent) and (user or kind in ("assistant", "response_item", "event_msg")):
             if stamp is not None and stamp <= now:
@@ -809,10 +816,13 @@ def length_label(row):
     return "M" if row["active_seconds"] >= 600 or row["turns"] >= 8 else "S"
 
 
+def steered(row):
+    return bool(row["interrupts"] or row["redirected"])
+
+
 def local_label(row):
     turns = row["turns"]
     build = bool(row.get("linked_build")) or _build(row)
     pair = turns > 1
-    steered = row["interrupts"] or row["redirected"]
-    return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + ("-" if not pair else "C" if steered else "F") + (
-        length_label(row))
+    steering = "-" if not pair else "C" if steered(row) else "F"
+    return ("B" if build else "E" if row["tools"] else "-") + ("P" if pair else "D") + steering + length_label(row)

@@ -10,8 +10,7 @@ from urllib.parse import urlencode
 
 from . import persona_card as card
 
-# Temporary preview domain. Replace here when the final domain is chosen.
-SHARE_BASE = "https://orchestra-instrument-preview.vercel.app"
+SHARE_BASE = "https://instruments.orchestra.ai"
 EMOJI = {
     "BDCS": "🥁", "BDCM": "🎹", "BDFS": "🪘", "BDFM": "🥁",
     "BPCS": "🎻", "BPCM": "🎻", "BPFS": "🎸", "BPFM": "🎸",

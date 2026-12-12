@@ -17,11 +17,11 @@ from . import persona_sessions as sessions
 from . import persona_social as social
 
 MIN_CARD = 20
-HOODIE_URL = "https://HOODIE_URL_TBD"
 NO_BUILD_EVIDENCE = "Builder: not enough to measure. No typed sessions recorded tool calls. No card made.\n"
 MORE_FOLDERS = ("Sessions in other folders? Set CLAUDE_CONFIG_DIR or CODEX_HOME to a comma-separated list of "
                 "folders, including the ones above, and run again.")
 CONSENT_SECONDS = 600
+PENDING_RECEIPT_GRACE_SECONDS = 600
 BUSY = "A Persona command is still running. Wait for it before retrying."
 FRESH_NOTICE = "This Persona run is from an earlier version. Start again with a fresh notice."
 SHARE = "Print these scores for you to share yourself? Nothing will be sent. [y/N] "
@@ -46,7 +46,7 @@ def add_parser(sub):
     post.add_argument("--linkedin-fallback", action="store_true", help="try LinkedIn's share-offsite editor instead")
     clipboard = actions.add_parser("copy-card", help="copy the standard PNG on macOS, or print its path")
     clipboard.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
-    publish = actions.add_parser("publish", help="opt in to publishing only the public card fields to the wall")
+    publish = actions.add_parser("publish", help="publish a card after approving the outgoing fields")
     publish.add_argument("--from", dest="source", choices=("local", "claude", "codex"), default="local")
     publish.add_argument("--name", default="")
     publish.add_argument("--location", default="")
@@ -150,14 +150,8 @@ def _fingerprint(folders):
     return hashlib.sha256(json.dumps(folders).encode()).hexdigest()
 
 
-def _hoodie_line(instrument, source):
-    if not HOODIE_URL or "TBD" in HOODIE_URL:
-        return ""
-    return (f"Claim a limited edition anti ai ai club hoodie: {HOODIE_URL}"
-            f"?from={social.SOURCES[source]}#{social.slug(instrument)}\n")
-
-
-def _show_result(location, code, scores, out):
+def _show_result(location, out):
+    code, scores, _ = _card_result(location)
     name, _ = card.TYPES[code]
     lines = [f"The {name} · {code} · {card.FAMILIES[code[:2]]}", *card.score_lines(scores)]
     try:
@@ -166,12 +160,12 @@ def _show_result(location, code, scores, out):
         lines.append("No PNG saved. The SVG is still available.")
     else:
         lines.append(f"PNG: {_folder_text(location)}/card.png")
-    out.write("\n".join(lines) + "\n" + _hoodie_line(name, location.name))
+    out.write("\n".join(lines) + "\n")
     out.flush()
     return 0
 
 
-def _public_result(location):
+def _card_result(location):
     path = location / "card.json"
     if not path.is_file():
         if (location / "scores.json").is_file():
@@ -194,7 +188,7 @@ def _public_result(location):
     code = card.type_for(scores)
     if code != result.get("type"):
         raise ValueError("The saved Persona type does not match its scores. Run Persona again.")
-    return code, scores
+    return code, scores, result
 
 
 def _publication_folder(home):
@@ -206,6 +200,11 @@ def _publication_path(home, identifier):
     return _publication_folder(home) / (identifier + ".json")
 
 
+def _pending_publication_path(home, identifier):
+    social.publication_id(identifier)
+    return _publication_folder(home) / (identifier + ".pending")
+
+
 def _remove_command(identifier):
     return f"uvx usagectl@{__version__} persona unpublish -- {identifier}"
 
@@ -213,8 +212,13 @@ def _remove_command(identifier):
 def _publish_card(location, args, out, err, stdin):
     # Import the network client only for an explicit publish action.
     from . import persona_publish as publisher
-    code, scores = _public_result(location)
+    code, scores, result = _card_result(location)
     fields = publisher.payload(code, args.source, scores, args.name, args.location)
+    if "midturn" in result:
+        midturn = result["midturn"]
+        if midturn is not None and (type(midturn) is not int or not 0 <= midturn <= 100):
+            raise ValueError("Invalid saved Persona calibration. Run Persona again.")
+        fields["midturn"] = midturn
     digest = hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     preview_path = location / "publish-preview.json"
     if args.preview:
@@ -222,7 +226,10 @@ def _publish_card(location, args, out, err, stdin):
         with _run_lock(_publication_folder(location.parent.parent)):
             _save(preview_path, {"code": code, "digest": digest, "expires": time.time() + CONSENT_SECONDS})
         out.write("Preview receipt: " + code + "\n")
-    out.write("Exactly these fields will be published to " + social.SHARE_BASE + "/wall:\n")
+    if args.source == "local" and "midturn" in fields:
+        out.write("Midturn is the share of multi-message sessions where you stepped in or typed during a response "
+                  "(null if none); it helps set a future Controller cutoff and is never shown on the card.\n")
+    out.write("Exactly these card fields will be sent to " + social.SHARE_BASE + ":\n")
     out.write(json.dumps(fields, ensure_ascii=False, indent=2) + "\n")
     out.flush()
     if args.preview:
@@ -240,32 +247,27 @@ def _publish_card(location, args, out, err, stdin):
                     or preview["expires"] < time.time()):
                 raise ValueError("Publication preview expired or changed. Preview the new fields and ask for confirmation again.")
             preview_path.unlink()
+        pending = publisher.pending_receipt()
+        pending_path = _pending_publication_path(home, pending["request_id"])
+        _save(pending_path, pending)
         try:
-            receipt = publisher.publish(fields)
-        except publisher.RateLimited as error:
-            if args.confirm:
+            receipt = publisher.publish(fields, pending)
+        except publisher.Unconfirmed:
+            raise
+        except ValueError as error:
+            pending_path.unlink()
+            if args.confirm and isinstance(error, publisher.RateLimited):
                 try:
                     _save(preview_path, preview)
                 except OSError:
                     raise ValueError(str(error) + " Preview and approve again before retrying; the approval could not be saved.") from None
             raise
         try:
-            _save(_publication_path(home, receipt["id"]), receipt)
+            _save(pending_path, receipt)
+            pending_path.replace(_publication_path(home, receipt["id"]))
         except OSError:
-            try:
-                publisher.unpublish(receipt)
-            except (OSError, ValueError):
-                recovery = home / ".usagectl-persona" / ("recovery-" + receipt["id"] + ".json")
-                try:
-                    _write(recovery, json.dumps(receipt) + "\n")
-                except OSError:
-                    raise ValueError("Publication ID: " + receipt["id"] + ". Local deletion receipt could not be saved "
-                                     "and rollback is unconfirmed. Do not publish again. Contact the share-site operator "
-                                     "with this ID to remove the card; no deletion token was printed.") from None
-                raise ValueError("Publication ID: " + receipt["id"] + ". Rollback is unconfirmed. A private recovery "
-                                 "receipt was saved. Run: " + _remove_command(receipt["id"])) from None
-            raise ValueError("Could not save the deletion receipt. The published card was removed automatically; "
-                             "nothing remains published.") from None
+            raise ValueError("The card was published, but its receipt could not be finalized. "
+                             "The deletion receipt is still saved. Run: " + _remove_command(pending["request_id"])) from None
     out.write("Published card: " + receipt["url"] + "\n")
     out.write("Remove it with: " + _remove_command(receipt["id"]) + "\n")
     return receipt["id"]
@@ -276,13 +278,14 @@ def _unpublish(home, identifier, out):
     folder = _publication_folder(home)
     with _run_lock(folder):
         if identifier is None:
-            paths = sorted([*folder.glob("*.json"), *folder.parent.glob("recovery-*.json")],
-                           key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
-            if not paths:
+            path = max([*folder.glob("*.json"), *folder.glob("*.pending"), *folder.parent.glob("recovery-*.json")],
+                       key=lambda receipt_path: (receipt_path.stat().st_mtime, receipt_path.name), default=None)
+            if path is None:
                 raise ValueError("No saved publication found.")
-            path = paths[0]
         else:
             path = _publication_path(home, identifier)
+            if not path.is_file():
+                path = _pending_publication_path(home, identifier)
             if not path.is_file():
                 path = folder.parent / ("recovery-" + identifier + ".json")
         try:
@@ -295,17 +298,27 @@ def _unpublish(home, identifier, out):
             if path.is_file():
                 raise ValueError("Could not read the deletion receipt." + publisher.RECEIPT_SAVED) from None
             raise
-        publisher.unpublish(receipt)
+        allow_missing_pending = path.stat().st_mtime < time.time() - PENDING_RECEIPT_GRACE_SECONDS
+        removed = publisher.unpublish(receipt, allow_missing_pending=allow_missing_pending)
         try:
             path.unlink()
         except OSError:
             raise ValueError("The published card is gone, but the local deletion receipt could not be removed.") from None
-    out.write("Removed published card: " + receipt["url"] + "\n")
+        if not removed:
+            if identifier is None:
+                out.write("No card was found for the last publication. Nothing else was removed.\n")
+                out.write("To remove an earlier card, run: " + _remove_command("<id>") + "\n")
+            else:
+                out.write("Cleared a pending publication receipt: no card was found.\n")
+        elif "request_id" in receipt:
+            out.write("Removed pending publication.\n")
+        else:
+            out.write("Removed published card: " + receipt["url"] + "\n")
     return 0
 
 
 def _post(location, args, out):
-    code, scores = _public_result(location)
+    code, scores, _ = _card_result(location)
     link = None
     if args.published and not args.image_only:
         from . import persona_publish as publisher
@@ -322,7 +335,7 @@ def _post(location, args, out):
 
 def _terminal_followup(location, out, err, stdin):
     identifier = None
-    if _yes(stdin, err, "Publish your card to the wall and get a link to share? [y/N] "):
+    if _yes(stdin, err, "Publish your card and get a link to share? [y/N] "):
         err.write("Name (optional, Enter to skip): ")
         err.flush()
         name = stdin.readline().strip()
@@ -346,12 +359,22 @@ def _terminal_followup(location, out, err, stdin):
 def _share(location, stdin, out, err):
     if not stdin.isatty():
         raise ValueError("Review scores yourself in a terminal; piped sharing is not accepted.")
-    _, scores = _public_result(location)
+    _, scores, _ = _card_result(location)
     line = "\n".join(card.score_lines(scores)) + "\n"
     err.write(line)
     if _yes(stdin, err, SHARE):
         out.write(line)
     return 0
+
+
+def _midturn_percentage(rows):
+    paired = 0
+    stepped_in = 0
+    for row in rows:
+        if row["turns"] > 1:
+            paired += 1
+            stepped_in += bool(sessions.steered(row) or row.get("mid_turns", 0))
+    return card.percentages([(stepped_in, paired)])[0]
 
 
 def _collect(location, home, env, now, out, err):
@@ -368,8 +391,8 @@ def _collect(location, home, env, now, out, err):
         code = card.type_for(scores)
         _write(location / "card.svg", card.svg(code, scores=scores))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
-                                      "lines": list(card.REFERENCE_LINES)})
-        return _show_result(location, *_public_result(location), out)
+                                      "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows)})
+        return _show_result(location, out)
     folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
     err.write(message + "Read: " + ", ".join(_path_text(path, home) for path in folders) + "\n" + MORE_FOLDERS + "\n")
     err.flush()
@@ -379,7 +402,7 @@ def _collect(location, home, env, now, out, err):
 def _agent_run(args, home, location, folders, env, now, out, err):
     consent_path = location / "consent.json"
     if args.action == "finish":
-        return _show_result(location, *_public_result(location), out)
+        return _show_result(location, out)
     fingerprint = _fingerprint(folders)
     if args.action == "notice":
         code = secrets.token_hex(5)
@@ -412,7 +435,7 @@ def run(args, now, out, err, env, stdin):
         if action == "post":
             return _post(location, args, out)
         if action == "copy-card":
-            code, _ = _public_result(location)
+            code, _, _ = _card_result(location)
             social.local_card(code, out)
             return 0
         if action == "publish":
