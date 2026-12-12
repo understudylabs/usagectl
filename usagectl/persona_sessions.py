@@ -728,13 +728,17 @@ def _build(row):
             or bool(row["commands"].get("commit")) and set(row["files"]) != {"docs"})
 
 
-def _credit_children(found, records):
+def _credit_children(found, records, dispatch_parents=None):
     explicit, workspace, fallback = {}, {}, []
     aliases, native_ids, workspaces, prompt_ids = {}, {}, {}, {}
 
     def claim(target, child, parent, method):
         if child != parent and child in records and parent in records:
             target.setdefault(child, {}).setdefault(parent, set()).add(method)
+
+    for child, parent in (dispatch_parents or {}).items():
+        if records[child]["origin"] == "orca/worker" and records[parent]["origin"] == "orca/bot":
+            claim(explicit, child, parent, "orca dispatch")
 
     for (harness, identifier), row in records.items():
         key = harness, identifier
@@ -910,7 +914,15 @@ def collect(home, env, now, *, workers=None, cache_path=None):
             if found[key]["end"] >= session["end"]:
                 continue
         found[key] = session
-    _credit_children(found, records)
+    dispatch_parents = links.orca_dispatch_parents(Path(home), records)
+    if dispatch_parents:
+        without_dispatches = found.copy()
+        _credit_children(without_dispatches, records)
+        template_counts = Counter(row["template"] for row in without_dispatches.values())
+        typed_bots = {key for key, row in without_dispatches.items()
+                      if row["origin"] == "orca/bot" and template_counts[row["template"]] < TEMPLATE_REPEATS}
+        dispatch_parents = {child: parent for child, parent in dispatch_parents.items() if parent in typed_bots}
+    _credit_children(found, records, dispatch_parents)
     firsts = Counter(row["template"] for row in found.values())
     typed = []
     for row in found.values():

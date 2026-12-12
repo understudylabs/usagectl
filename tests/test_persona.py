@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import struct
 import subprocess
@@ -368,6 +369,54 @@ class PersonaTest(unittest.TestCase):
                         + json.dumps({"timestamp": NOW, **claude_user("Check the synthetic palette.")}) + "\n")
         rows, stats = sessions.collect(self.home, self.env, NOW)
         self.assertEqual((len(rows), stats["machine_started"]), (0, 1))
+
+    def test_orca_dispatch_credits_exact_cross_harness_builds_and_refuses_conflicts(self):
+        root = self.home / "Library" / "Application Support" / "orca"
+        root.mkdir(parents=True)
+        bot = self.home / ".claude/projects/example/bot.jsonl"
+        write(bot, [claude_user("Explain the synthetic color picker.", cwd=str(self.home / ".orca/bots/palette"))])
+        other = bot.with_name("other.jsonl")
+        write(other, [claude_user("Explain the synthetic table.", cwd=str(self.home / ".orca/bots/table"))])
+        worker = self.home / ".codex/sessions/worker.jsonl"
+        write(worker, [{"type": "session_meta", "payload": {"source": "exec", "id": "worker"}},
+                       codex_user("You are a dispatched worker. Change the synthetic picker."),
+                       {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                                                              "input": "*** Add File: palette.py\n+synthetic"}}])
+        sessions_db = root / "agent-session-domain.db"
+        with sqlite3.connect(sessions_db) as database:
+            database.execute("CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)")
+            for orca_id, provider, native in (("orca-bot", "claude", "bot"), ("orca-other", "claude", "other"),
+                                              ("orca-worker", "codex", "worker")):
+                record = {"providerHandleChain": [{"handle": {"provider": provider, "sessionId": native}}]}
+                database.execute("INSERT INTO agent_session_records VALUES (?, ?)", (orca_id, json.dumps(record)))
+
+        def gains():
+            rows, _ = sessions.collect(self.home, self.env, NOW)
+            return {row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}
+
+        dispatch_db = root / "orchestration.db"
+        self.assertEqual(gains(), {})
+        self.assertFalse(dispatch_db.exists())
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT)")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?)", ("orca-worker", "orca-bot"))
+        self.assertEqual(gains(), {"bot": ["orca dispatch"]})
+
+        with sqlite3.connect(sessions_db) as database:
+            database.execute("UPDATE agent_session_records SET record_json = json_insert(record_json, "
+                             "?, json(?)) WHERE session_id = ?",
+                             ("$.providerHandleChain[#]", json.dumps({"handle": {"provider": "claude", "sessionId": "other"}}),
+                              "orca-bot"))
+        self.assertEqual(gains(), {})
+        with sqlite3.connect(sessions_db) as database:
+            database.execute("UPDATE agent_session_records SET record_json = json_remove(record_json, ?) WHERE session_id = ?",
+                             ("$.providerHandleChain[1]", "orca-bot"))
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?)", ("orca-worker", "orca-other"))
+        self.assertEqual(gains(), {})
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("DROP TABLE dispatch_contexts")
+        self.assertEqual(gains(), {})
 
     def test_missing_tools_exclude_only_the_builder_axis(self):
         folder = self.home / ".codex/sessions"

@@ -100,6 +100,7 @@ scores appear in the chat, where your agent's provider can see those results.
 Card files and scores are saved under `~/.usagectl-persona/`.
 After consent, Persona also caches per-file counts and session identifiers there to speed up later scans.
 The cache is private and contains no message text.
+If Orca recorded which bot chat launched a worker, that worker's changes count toward the bot chat's Builder score.
 
 Share `card.png`: it shows only your instrument type and its four letters.
 The skill displays it in chat when the client supports inline images. You can

@@ -140,6 +140,7 @@ def _notice(location, folders, agent=None):
     notice.extend("  " + _path_text(path, home) for path in folders)
     notice.append(MORE_FOLDERS)
     notice.append("Fixed rules on this laptop score every typed session. Persona sends no session text to a model or to Orchestra.")
+    notice.append("If available, Persona uses local Orca session and dispatch IDs to credit worker builds to their bot chat.")
     if agent:
         notice.append("Your agent shows the instrument and four scores in chat, so its provider sees those results.")
     notice.append(f"Card files and scores are saved under {_folder_text(location)}/")

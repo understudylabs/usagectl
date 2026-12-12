@@ -4,6 +4,11 @@ import json
 import os
 import re
 import shlex
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+
+from .traces import sqlite_uri
 
 
 LAUNCH_HEADER = re.compile(r"(?im)^Your (?:task ID|[\w-]+ session ID)\s*(?:is)?\s*:\s*([^\s]+)")
@@ -77,6 +82,57 @@ def prompt_links(text, harness):
         own.update(match[1].lower() for match in DISPATCH_ARGUMENT.finditer(header))
     sessions = {value for match in PARENT_SESSION_ID.finditer(header) if (value := _parent_session(match, harness))}
     return own, parents, sessions
+
+
+def orca_dispatch_parents(home, session_keys):
+    root = home / "Library" / "Application Support" / "orca"
+    try:
+        with closing(sqlite3.connect(sqlite_uri(str(root / "orchestration.db")), uri=True, timeout=0.1)) as db:
+            dispatches = db.execute("""
+                SELECT DISTINCT assignee_orca_session_id, creator_orca_session_id
+                FROM dispatch_contexts
+                WHERE assignee_orca_session_id IS NOT NULL AND creator_orca_session_id IS NOT NULL
+                      AND assignee_orca_session_id <> creator_orca_session_id
+            """).fetchall()
+        if not dispatches:
+            return {}
+        with closing(sqlite3.connect(sqlite_uri(str(root / "agent-session-domain.db")), uri=True, timeout=0.1)) as db:
+            handles = db.execute("""
+                SELECT r.session_id, json_extract(h.value, '$.handle.provider'),
+                       json_extract(h.value, '$.handle.nativeId'), json_extract(h.value, '$.handle.threadId'),
+                       json_extract(h.value, '$.handle.sessionId')
+                FROM agent_session_records r, json_each(r.record_json, '$.providerHandleChain') h
+            """).fetchall()
+    except (OSError, sqlite3.Error):
+        return {}
+
+    providers = {"codex": "codex", "claude": "claude_code", "claude_code": "claude_code"}
+    sessions, owners, creators = defaultdict(set), defaultdict(set), defaultdict(set)
+    for owner, provider, *native_ids in handles:
+        harness = providers.get(provider)
+        if not harness:
+            continue
+        for identifier in native_ids:
+            key = harness, identifier
+            if isinstance(identifier, str) and key in session_keys:
+                sessions[owner].add(key)
+                owners[key].add(owner)
+    for assignee, creator in dispatches:
+        if isinstance(assignee, str) and isinstance(creator, str):
+            creators[assignee].add(creator)
+    parents = {}
+    for child, child_owners in owners.items():
+        if len(child_owners) != 1:
+            continue
+        owner, = child_owners
+        if len(creators[owner]) != 1:
+            continue
+        creator, = creators[owner]
+        if len(sessions[creator]) == 1:
+            parent, = sessions[creator]
+            if len(owners[parent]) == 1:
+                parents[child] = parent
+    return parents
 
 
 def _workspace(value):
