@@ -162,8 +162,9 @@ def _theme(args):
 
 
 def _show_result(location, out, *, theme=card.DEFAULT_THEME):
-    code, _, result = _card_result(location)
+    code, scores, result = _card_result(location)
     out.write(report.plain(code, result["shares"], method=result["method"]))
+    _write(location / "card.svg", card.svg(code, scores=scores, method=result["method"], theme=theme))
     try:
         _write(location / "card.png", card.png(code, theme=theme))
     except (OSError, ValueError):
@@ -420,7 +421,6 @@ def _collect(location, home, env, now, out, err, *, theme=card.DEFAULT_THEME):
     else:
         scores = card.percentages(shares)
         code = card.type_for(scores)
-        _write(location / "card.svg", card.svg(code, scores=scores, method=card.METHOD, theme=theme))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
                                       "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows)})
         return _show_result(location, out, theme=theme)

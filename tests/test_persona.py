@@ -1414,11 +1414,25 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
         self.assertIn('<circle cx="200" cy="150" r="128" fill="#19A9EB"/>', white_svg)
         self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="white"))
 
-        # Finish with white theme restores white PNG without rescanning
-        (self.location / "card.png").unlink()
+        # Finish with white theme updates both card.png and card.svg without rescanning
+        self.assertEqual(self.command(agent="claude")[0], 0)
+        self.assertIn('fill="#19A9EB"', (self.location / "card.svg").read_text(encoding="utf-8"))
+        self.assertNotIn('stroke="#DDE1E7"', (self.location / "card.svg").read_text(encoding="utf-8"))
+        self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="blue"))
         with patch.object(sessions, "collect", side_effect=AssertionError("rescan")):
             self.assertEqual(self.command("finish", "--card-theme", "white", agent="claude")[0], 0)
         self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="white"))
+        finished_white_svg = (self.location / "card.svg").read_text(encoding="utf-8")
+        self.assertIn('fill="#FFFFFF"', finished_white_svg)
+        self.assertIn('stroke="#DDE1E7"', finished_white_svg)
+        self.assertIn('<circle cx="200" cy="150" r="128" fill="#19A9EB"/>', finished_white_svg)
+        with patch.object(sessions, "collect", side_effect=AssertionError("rescan")):
+            self.assertEqual(self.command("finish", "--card-theme", "blue", agent="claude")[0], 0)
+        self.assertEqual((self.location / "card.png").read_bytes(), card.png("BPCS", theme="blue"))
+        finished_blue_svg = (self.location / "card.svg").read_text(encoding="utf-8")
+        self.assertIn('fill="#19A9EB"', finished_blue_svg)
+        self.assertIn('<circle cx="200" cy="150" r="128" fill="#FFFFFF"/>', finished_blue_svg)
+        self.assertNotIn('stroke="#DDE1E7"', finished_blue_svg)
 
         # HTML report supports white theme (both before and after subcommand)
         report_white = self.home / "white.html"
@@ -1429,6 +1443,15 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
         self.assertEqual(html_white, report_white_pre.read_text(encoding="utf-8"))
         self.assertIn('stroke="#DDE1E7"', html_white)
         self.assertIn('<circle cx="200" cy="150" r="128" fill="#19A9EB"/>', html_white)
+
+        # LinkedIn post via CLI surfaces the selected theme PNG path without clobbering clipboard
+        with patch.object(social.sys, "platform", "darwin"), patch.object(social.subprocess, "run") as run:
+            for theme in card.THEMES:
+                status, out, err = self.command("post", "--from", "claude", "--to", "linkedin",
+                                                "--card-theme", theme)
+                self.assertEqual(status, 0, err)
+                self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCS", theme=theme)), out)
+            self.assertEqual([call.args[0][0] for call in run.call_args_list], ["open", "open"])
 
         # Invalid theme is rejected
         with self.assertRaises(ValueError):

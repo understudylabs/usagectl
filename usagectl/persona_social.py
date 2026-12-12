@@ -121,7 +121,7 @@ def open_editor(code, source, destination, png_path, out, *, scores=None, image_
     out.write(words.EDITOR_URL.format(url=url) + "\n")
     if attach_image:
         out.write(words.EDITOR_PNG_COPIED + "\n")
-    elif destination == "x":
+    elif destination in ("x", "linkedin"):
         out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code, theme=theme)) + "\n")
     out.write(words.EDITOR_NOTE + "\n")
     if destination == "linkedin":

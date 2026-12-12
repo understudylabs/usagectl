@@ -82,7 +82,8 @@ class LinksTest(unittest.TestCase):
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
     def test_linkedin_prefills_the_composer_without_changing_clipboard(self, run):
-        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), io.StringIO())
+        out = io.StringIO()
+        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out)
         self.assertEqual(run.call_count, 1)
         argv = run.call_args.args[0]
         self.assertEqual(argv[0], "open")
@@ -90,6 +91,21 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(fields["shareActive"], ["true"])
         self.assertEqual(fields["text"], [social.share_url("BPCM", "claude") + "\n\n" +
                                           social.post_text("BPCM") + " #whatinstrumentareyou"])
+        self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM", theme="blue")), out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_linkedin_post_surfaces_selected_theme_png_path(self, run):
+        for theme in card.THEMES:
+            with self.subTest(theme=theme):
+                out = io.StringIO()
+                social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out, theme=theme)
+                self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM", theme=theme)), out.getvalue())
+                fallback_out = io.StringIO()
+                social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), fallback_out,
+                                   linkedin_fallback=True, theme=theme)
+                self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM", theme=theme)),
+                              fallback_out.getvalue())
 
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
