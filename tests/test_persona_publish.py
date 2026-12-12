@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import re
 import socket
 import stat
@@ -170,6 +171,13 @@ class PublishTest(unittest.TestCase):
         path.parent.mkdir(mode=0o700, exist_ok=True)
         path.write_text(json.dumps(receipt))
         return path
+
+    def save_pending_receipt(self):
+        receipt = publisher.pending_receipt()
+        path = persona._pending_publication_path(self.home, receipt["request_id"])
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        persona._save(path, receipt)
+        return path, receipt["origin"] + "/api/publish/by-request/" + receipt["request_id"]
 
     @patch.object(publisher, "build_opener")
     def test_only_a_not_found_response_from_the_issuing_origin_removes_the_receipt(self, opener):
@@ -517,6 +525,48 @@ class PublishTest(unittest.TestCase):
         self.assertEqual((request.get_method(), request.full_url), ("DELETE", target))
         self.assertEqual(request.get_header("Authorization"), "Bearer " + pending["delete_token"])
         self.assertFalse(path.exists())
+
+    @patch.object(publisher, "build_opener")
+    def test_pending_not_found_is_cleared_only_after_the_grace_period(self, opener):
+        path, target = self.save_pending_receipt()
+        older = self.save_deletion_receipt(social.SHARE_BASE + "/p/test-card")
+        for age, response_url, cleared in ((599, target, False), (600, target, False),
+                                            (601, "https://other.example.invalid", False), (601, target, True)):
+            with self.subTest(age=age, response_url=response_url), patch.object(persona.time, "time", return_value=NOW):
+                os.utime(path, (NOW - age, NOW - age))
+                opener.return_value.open.side_effect = HTTPError(response_url, 404, "not found", {}, None)
+                status, output, error = self.command("persona", "unpublish", "--", path.stem)
+                self.assertEqual((status, path.exists()), (0, False) if cleared else (1, True))
+                if cleared:
+                    self.assertIn("Cleared a pending publication receipt", output)
+                else:
+                    self.assertIn("deletion receipt is still saved", error)
+                self.assertTrue(older.exists())
+        self.assertEqual(opener.return_value.open.call_count, 4)
+
+    @patch.object(publisher, "build_opener")
+    def test_unpublish_skips_expired_pending_receipts_with_no_card(self, opener):
+        newest, newest_target = self.save_pending_receipt()
+        next_pending, next_target = self.save_pending_receipt()
+        url = social.SHARE_BASE + "/p/test-card"
+        published = self.save_deletion_receipt(url)
+        for path, age in ((newest, 601), (next_pending, 602), (published, 603)):
+            os.utime(path, (NOW - age, NOW - age))
+        request = opener.return_value.open
+        response = request.return_value.__enter__.return_value
+        response.status = 204
+        published_target = social.SHARE_BASE + "/api/publish/test-card"
+        response.geturl.return_value = published_target
+        request.side_effect = [HTTPError(target, 404, "not found", {}, None)
+                               for target in (newest_target, next_target)] + [request.return_value]
+        with patch.object(persona.time, "time", return_value=NOW):
+            status, output, error = self.command("persona", "unpublish")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(output.count("Cleared a pending publication receipt"), 2)
+        self.assertIn("Removed published card: " + url, output)
+        self.assertEqual([call.args[0].full_url for call in request.call_args_list],
+                         [newest_target, next_target, published_target])
+        self.assertFalse(any(path.exists() for path in (newest, next_pending, published)))
 
 
 if __name__ == "__main__":

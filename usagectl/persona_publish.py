@@ -171,7 +171,7 @@ def _same_origin(url, origin):
         return False
 
 
-def unpublish(receipt):
+def unpublish(receipt, *, allow_missing_pending=False):
     if not isinstance(receipt, dict):
         raise ValueError("Invalid deletion receipt." + RECEIPT_SAVED)
     pending = "request_id" in receipt
@@ -202,10 +202,13 @@ def unpublish(receipt):
                 raise ValueError("Could not confirm removal from the publication site." + RECEIPT_SAVED)
             response.read(8192)
     except HTTPError as error:
-        if error.code == 404 and pending and _same_origin(error.filename, origin):
-            raise ValueError("No card found for this publication request yet." + RECEIPT_SAVED +
-                             " Try unpublish again later.") from None
         if error.code != 404 or not _same_origin(error.filename, origin):
             raise ValueError(f"Could not remove the published card (HTTP {error.code})." + RECEIPT_SAVED) from None
+        if pending:
+            if allow_missing_pending:
+                return False
+            raise ValueError("No card found for this publication request yet." + RECEIPT_SAVED +
+                             " Try unpublish again later.") from None
     except (URLError, OSError, HTTPException, EOFError):
         raise ValueError("Could not confirm removal. The deletion receipt is still saved; try unpublish again when online.") from None
+    return True

@@ -21,6 +21,7 @@ NO_BUILD_EVIDENCE = "Builder: not enough to measure. No typed sessions recorded 
 MORE_FOLDERS = ("Sessions in other folders? Set CLAUDE_CONFIG_DIR or CODEX_HOME to a comma-separated list of "
                 "folders, including the ones above, and run again.")
 CONSENT_SECONDS = 600
+PENDING_RECEIPT_GRACE_SECONDS = 600
 BUSY = "A Persona command is still running. Wait for it before retrying."
 FRESH_NOTICE = "This Persona run is from an earlier version. Start again with a fresh notice."
 SHARE = "Print these scores for you to share yourself? Nothing will be sent. [y/N] "
@@ -281,32 +282,38 @@ def _unpublish(home, identifier, out):
                            key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
             if not paths:
                 raise ValueError("No saved publication found.")
-            path = paths[0]
         else:
             path = _publication_path(home, identifier)
             if not path.is_file():
                 path = _pending_publication_path(home, identifier)
             if not path.is_file():
                 path = folder.parent / ("recovery-" + identifier + ".json")
-        try:
-            receipt = _load(path)
-        except FileNotFoundError:
-            if identifier is not None:
-                raise ValueError(f"No saved deletion receipt exists for publication ID {identifier}.") from None
-            raise
-        except (OSError, ValueError):
-            if path.is_file():
-                raise ValueError("Could not read the deletion receipt." + publisher.RECEIPT_SAVED) from None
-            raise
-        publisher.unpublish(receipt)
-        try:
-            path.unlink()
-        except OSError:
-            raise ValueError("The published card is gone, but the local deletion receipt could not be removed.") from None
-    if "request_id" in receipt:
-        out.write("Removed pending publication.\n")
-    else:
-        out.write("Removed published card: " + receipt["url"] + "\n")
+            paths = [path]
+        for path in paths:
+            try:
+                receipt = _load(path)
+            except FileNotFoundError:
+                if identifier is not None:
+                    raise ValueError(f"No saved deletion receipt exists for publication ID {identifier}.") from None
+                raise
+            except (OSError, ValueError):
+                if path.is_file():
+                    raise ValueError("Could not read the deletion receipt." + publisher.RECEIPT_SAVED) from None
+                raise
+            allow_missing_pending = path.stat().st_mtime < time.time() - PENDING_RECEIPT_GRACE_SECONDS
+            removed = publisher.unpublish(receipt, allow_missing_pending=allow_missing_pending)
+            try:
+                path.unlink()
+            except OSError:
+                raise ValueError("The published card is gone, but the local deletion receipt could not be removed.") from None
+            if not removed:
+                out.write("Cleared a pending publication receipt: no card was found.\n")
+                continue
+            if "request_id" in receipt:
+                out.write("Removed pending publication.\n")
+            else:
+                out.write("Removed published card: " + receipt["url"] + "\n")
+            break
     return 0
 
 
