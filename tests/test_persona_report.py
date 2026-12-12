@@ -51,8 +51,9 @@ class PersonaReportTest(unittest.TestCase):
                 self.assertIn("- " + option, output)
         for drawing in report.DRAWINGS.values():
             self.assertIn(drawing, output)
-        self.assertIn("via @ExampleHandle #ExampleHashtag", output)
-        self.assertEqual(output.count("#ExampleHashtag"), 2)
+        share_texts = [line for line in output.splitlines() if line.startswith("I'm the ")]
+        self.assertEqual(share_texts, [social.post_text("EPFM") + " via @orchestradotai #whatinstrumentareyou",
+                                       social.post_text("EPFM") + " #whatinstrumentareyou"])
         self.assertIn(words.LINKEDIN_TAG_NOTE, output)
         self.assertIn('"name": "Avery Example"', output)
         self.assertNotIn("delete_token", output)

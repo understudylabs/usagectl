@@ -39,7 +39,7 @@ def walkthrough(html_path=None):
              *question(words.POST_QUESTION, words.POST_OPTIONS)]
     for destination, editor, option in zip(("x", "linkedin"), ("X", "LinkedIn"), words.POST_OPTIONS):
         lines.extend(("", words.WALKTHROUGH_PERSON.format(answer=option), words.WALKTHROUGH_EDITOR.format(editor=editor),
-                      social.post_text(code, destination, handle="ExampleHandle", hashtag="ExampleHashtag"),
+                      social.post_text(code, destination),
                       words.SHARE_LINK.format(url=url), words.EDITOR_NOTE))
         if destination == "linkedin":
             lines.append(words.LINKEDIN_TAG_NOTE)

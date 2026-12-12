@@ -40,11 +40,11 @@ def share_url(code, source, scores=None):
     return SHARE_BASE + "/c?" + urlencode(fields, safe=",")
 
 
-def post_text(code, destination=None, *, handle=None, hashtag=None):
+def post_text(code, destination=None):
     instrument, punchline = card.TYPES[code]
     parts = [words.POST_TEXT.format(emoji=EMOJI[code], instrument=instrument, description=punchline.lower())]
-    handle = words.ORCHESTRA_X_HANDLE if handle is None else handle
-    hashtag = words.SHARE_HASHTAG if hashtag is None else hashtag
+    handle = words.ORCHESTRA_X_HANDLE
+    hashtag = words.SHARE_HASHTAG
     if handle and destination == "x":
         parts.append(words.X_ATTRIBUTION.format(handle=handle.lstrip("@")))
     if hashtag and destination in ("x", "linkedin"):
@@ -62,7 +62,7 @@ def editor_url(destination, text, link=None, *, linkedin_fallback=False):
         if linkedin_fallback and link:
             return "https://www.linkedin.com/sharing/share-offsite/?" + urlencode({"url": link})
         return "https://www.linkedin.com/feed/?" + urlencode({"shareActive": "true",
-                                                              "text": text + (" " + link if link else "")})
+                                                              "text": (link + "\n\n" if link else "") + text})
     raise ValueError(words.INVALID_DESTINATION)
 
 
