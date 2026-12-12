@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from collections import Counter, deque
 from pathlib import Path
 
@@ -844,7 +845,7 @@ def _parse_worker(candidate):
     return _parse(candidate, *_worker_args)
 
 
-def _parse_files(candidates, home, now, reader, workers):
+def _parse_files(candidates, home, now, reader, workers, err=None):
     if workers is None:
         workers = min(os.cpu_count() or 1, 8) if sum(job[3] for job in candidates) >= 64 * 1024**2 else 1
     if workers <= 1 or len(candidates) <= 1:
@@ -862,14 +863,18 @@ def _parse_files(candidates, home, now, reader, workers):
             jobs = (candidates[index] for index in order)
             for index, result in zip(order, pool.map(_parse_worker, jobs, chunksize=4)):
                 results[index] = result
-    except (OSError, BrokenProcessPool):
+    except BrokenProcessPool:
+        print("Persona’s parallel parser stopped unexpectedly; retrying serially.",
+              file=sys.stderr if err is None else err, flush=True)
+        return _parse_files(candidates, home, now, reader, 1)
+    except OSError:
         return _parse_files(candidates, home, now, reader, 1)
     return results
 
 
-def _summaries(candidates, home, now, reader, workers, cache_path):
+def _summaries(candidates, home, now, reader, workers, cache_path, err):
     if cache_path is None:
-        return _parse_files(candidates, home, now, reader, workers)
+        return _parse_files(candidates, home, now, reader, workers, err)
     previous = persona_cache.load(cache_path)
     entries, missing, pending, summaries = {}, [], [], {}
     for job in candidates:
@@ -884,7 +889,7 @@ def _summaries(candidates, home, now, reader, workers, cache_path):
         else:
             missing.append(job)
             pending.append((key, signature))
-    for (key, signature), summary in zip(pending, _parse_files(missing, home, now, reader, workers)):
+    for (key, signature), summary in zip(pending, _parse_files(missing, home, now, reader, workers, err)):
         summaries[key] = summary
         if summary is not None:
             entries[key] = signature, summary
@@ -893,14 +898,14 @@ def _summaries(candidates, home, now, reader, workers, cache_path):
     return (summaries[harness + ":" + path] for path, harness, *_ in candidates)
 
 
-def collect(home, env, now, *, workers=None, cache_path=None):
+def collect(home, env, now, *, workers=None, cache_path=None, err=None):
     cutoff = now - HISTORY_DAYS * 86400
     stats = Counter()
     found, records = {}, {}
     reader = codex.zstd_reader()
     orca = Origins(str(home)).orca
     candidates = list(_candidates(home, env, cutoff, stats))
-    for summary in _summaries(candidates, home, now, reader, workers, cache_path):
+    for summary in _summaries(candidates, home, now, reader, workers, cache_path, err):
         if summary is None:
             stats["unreadable"] += 1
             continue

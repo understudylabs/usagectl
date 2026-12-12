@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import zlib
+from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -363,6 +364,45 @@ class PersonaTest(unittest.TestCase):
             rows, stats = sessions.collect(self.home, self.env, now, cache_path=cache)
             self.assertEqual(rows[0]["end"], end)
             self.assertEqual((rows, stats), sessions.collect(self.home, self.env, now))
+
+    def test_valid_checksum_does_not_preserve_a_malformed_cache_entry(self):
+        write_sessions(self.home, 2)
+        self.location.parent.mkdir(mode=0o700)
+        cache = self.location.parent / "summaries.cache"
+        expected = sessions.collect(self.home, self.env, NOW, cache_path=cache)
+        for field, value in (("future", "not a timestamp"), ("inline", {}), ("launches", [[[]]])):
+            with self.subTest(field=field):
+                entries = sessions.persona_cache.load(cache)
+                next(iter(entries.values()))[1][field] = value
+                sessions.persona_cache.save(cache, entries)
+                with patch.object(sessions, "_parse", wraps=sessions._parse) as parse:
+                    self.assertEqual(sessions.collect(self.home, self.env, NOW, cache_path=cache), expected)
+                    self.assertEqual(parse.call_count, 2)
+
+    def test_next_cache_run_removes_only_its_abandoned_temporary_files(self):
+        write_sessions(self.home, 2)
+        root = self.location.parent
+        root.mkdir(mode=0o700)
+        cache = root / "summaries.cache"
+        expected = sessions.collect(self.home, self.env, NOW, cache_path=cache)
+        abandoned = root / ".summaries.cache.abandoned.tmp"
+        unrelated = root / "unrelated.tmp"
+        abandoned.write_text("partial synthetic cache")
+        unrelated.write_text("unrelated synthetic data")
+        with patch.object(sessions, "_parse", side_effect=AssertionError("unchanged log was read")):
+            self.assertEqual(sessions.collect(self.home, self.env, NOW, cache_path=cache), expected)
+        self.assertFalse(abandoned.exists())
+        self.assertTrue(unrelated.exists())
+
+    def test_broken_process_pool_warns_once_and_retries_serially(self):
+        write_sessions(self.home, 2)
+        expected = sessions.collect(self.home, self.env, NOW, workers=1)
+        err = io.StringIO()
+        with patch("concurrent.futures.process.ProcessPoolExecutor", side_effect=BrokenProcessPool(UNTRUSTED)):
+            self.assertEqual(sessions.collect(self.home, self.env, NOW, workers=2, err=err), expected)
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
+        self.assertIn("retrying serially", err.getvalue())
+        self.assertNotIn(UNTRUSTED, err.getvalue())
 
     def test_bookkeeping_keeps_machine_metadata_even_with_escaped_keys(self):
         path = self.home / ".claude/projects/example/metadata.jsonl"

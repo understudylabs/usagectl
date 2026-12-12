@@ -132,8 +132,8 @@ produce the same type and scores in the terminal and either skill. Persona sends
 no session text to a model or to Orchestra. In the skill, the instrument and four
 scores appear in the chat, where your agent's provider can see those results.
 Card files and scores are saved under `~/.usagectl-persona/`.
-After consent, Persona also caches per-file counts and session identifiers there to speed up later scans.
-The cache is private and contains no message text.
+After consent, Persona saves a private cache keyed by log file path. It stores session IDs, counts, categories,
+timestamps, and short digests, but no message text. Delete `~/.usagectl-persona/session-summaries.cache` to clear it.
 If Orca recorded which bot chat launched a worker, that worker's changes count toward the bot chat's Builder score.
 
 Share `card.png`: it shows only your instrument type and its four letters.
