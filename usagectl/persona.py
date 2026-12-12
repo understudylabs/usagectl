@@ -154,7 +154,7 @@ def _notice(location, folders, agent=None):
 
 def _show_result(location, out):
     code, _, result = _card_result(location)
-    out.write(report.plain(code, result["shares"], result.get("seconds"), method=result["method"]))
+    out.write(report.plain(code, result["shares"], method=result["method"]))
     try:
         _write(location / "card.png", card.png(code))
     except (OSError, ValueError):
@@ -189,9 +189,6 @@ def _card_result(location):
     code = card.type_for(scores, method=method)
     if code != result.get("type"):
         raise ValueError(words.INVALID_TYPE)
-    seconds = result.get("seconds")
-    if seconds is not None and (type(seconds) is not int or seconds < 0):
-        raise ValueError(words.INVALID_COUNTS)
     return code, scores, result
 
 
@@ -401,7 +398,7 @@ def _collect(location, home, env, now, out, err):
     try:
         rows, stats = sessions.collect(home, env, now, cache_path=location.parent / "session-summaries.cache", err=err,
                                        progress=progress)
-        seconds = progress.finish(stats.get("files_seen", 0))
+        progress.finish(stats.get("files_seen", 0))
         labels = [sessions.local_label(row) for row in rows]
         shares = [progress.axis(index, labels) for index in range(len(card.AXES))] if len(rows) >= MIN_CARD else None
     finally:
@@ -415,8 +412,7 @@ def _collect(location, home, env, now, out, err):
         code = card.type_for(scores)
         _write(location / "card.svg", card.svg(code, scores=scores, method=card.METHOD))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
-                                      "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows),
-                                      "seconds": seconds})
+                                      "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows)})
         return _show_result(location, out)
     folders = [path for path in sessions.roots(home, env) if os.path.isdir(path)]
     err.write(message + "\n" + words.READ_FOLDERS.format(folders=", ".join(
@@ -437,7 +433,7 @@ def run(args, now, out, err, env, stdin):
             return 0
         if action == "report":
             code, _, result = _card_result(location)
-            _write(args.html, report.html(code, result["shares"], result.get("seconds"), method=result["method"]))
+            _write(args.html, report.html(code, result["shares"], method=result["method"]))
             out.write(words.HTML_SAVED.format(path=args.html) + "\n")
             return 0
         _remove_legacy_runs(root)

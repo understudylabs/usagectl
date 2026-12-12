@@ -3,6 +3,9 @@
 Use one row per person with builder, delegator, controller, marathoner columns
 in whole or fractional percentages from 0 to 100. Leave missing shares blank.
 This prints candidate parameters; it never edits the frozen methods.
+The population mean is the letter cutoff in logit space, so adopting a new
+mean also moves the cutoff. The spread output is sqrt(E[sigma^2]), the square
+root of the posterior expected variance.
 """
 
 import argparse

@@ -296,7 +296,7 @@ class PublishTest(unittest.TestCase):
     def test_saved_v3_card_keeps_its_type_lines_and_method(self, opener, editor):
         path = self.home / ".usagectl-persona/local/card.json"
         saved = json.loads(path.read_text())
-        saved.update(method=card.V3_METHOD, lines=[55, 25, 35, 55], type="EPCS")
+        saved.update(method=card.V3_METHOD, lines=[55, 25, 35, 55], type="EPCS", seconds=6)
         saved["shares"][0] = [7, 20]
         path.write_text(json.dumps(saved))
 
@@ -305,10 +305,13 @@ class PublishTest(unittest.TestCase):
         self.assertIn("EPCS", output)
         self.assertIn("More of an Explorer than most developers", output)
         self.assertIn("A typical developer: 55%.", output)
+        self.assertNotIn("in 6 s", output)
 
         html = self.home / "report.html"
         self.assertEqual(self.command("persona", "report", "--html", str(html))[0], 0)
-        self.assertIn("--line:55%", html.read_text())
+        page = html.read_text()
+        self.assertIn("--line:55%", page)
+        self.assertNotIn("in 6 s", page)
 
         status, preview, error = self.command("persona", "publish", "--preview")
         self.assertEqual((status, error), (0, ""))

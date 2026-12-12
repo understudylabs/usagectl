@@ -27,7 +27,7 @@ def walkthrough(html_path=None):
         words.STEP_COMPLETE.format(step=step, result=words.AXIS_COMPLETE) for step in words.AXIS_STEPS)]
     terminal_question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
     lines = [words.WALKTHROUGH_INTRO, words.START, words.WALKTHROUGH_SCAN, *progress, words.WALKTHROUGH_ORCA,
-             "", "```", report.plain(code, shares, 2, method=card.METHOD).rstrip("\n"), "```", words.WALKTHROUGH_PNG,
+             "", "```", report.plain(code, shares, method=card.METHOD).rstrip("\n"), "```", words.WALKTHROUGH_PNG,
              "", words.PUBLISH_INVITATION, words.WALKTHROUGH_TURN_END,
              words.WALKTHROUGH_PERSON.format(answer="Yes"), *question(words.PUBLISH_QUESTION, words.PUBLISH_OPTIONS),
              "", words.WALKTHROUGH_TERMINAL, *question(terminal_question, words.PUBLISH_OPTIONS, words.PUBLISH_NOTE),
@@ -46,7 +46,7 @@ def walkthrough(html_path=None):
         if destination == "linkedin":
             lines.append(words.LINKEDIN_TAG_NOTE)
     if html_path is not None:
-        persona._write(html_path, report.html(code, shares, 2, method=card.METHOD))
+        persona._write(html_path, report.html(code, shares, method=card.METHOD))
         lines.append(words.HTML_SAVED.format(path=html_path))
     example_home = Path("/example-home")
     lines.extend(("", words.WALKTHROUGH_NOTICE, persona._notice(example_home / ".usagectl-persona/codex", [

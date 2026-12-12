@@ -879,13 +879,19 @@ above the cutoff counts toward the right-hand side.
 In v4 the cutoff is at the centre of the bar. The dot compares your share
 with a fixed reference distribution centred on that cutoff, using the spread
 observed in nine public reference participants. The verdict says “Leaning”
-when the dot is in the middle fifth of the bar. The report shows your actual
+when your share is close to the line. The report shows your actual
 session share, not the percentile. Builder and Controller cutoffs are
 set by judgement; Delegator and Marathoner cutoffs are reference-group medians.
 
 The saved result keeps the session counts and cutoffs used. The public card
 uses the same shares, with an unmeasurable Controller as null. Old v3 reports
 keep their original linear scales and cutoffs. Start a fresh run to use v4.
+
+For maintainers, `python -m scripts.update_persona_population SHARES.csv`
+proposes parameters for a future method. The population mean is the cutoff
+in logit space, so adopting a new mean also moves the letter cutoff. The
+spread output is `sqrt(E[sigma^2])`, the square root of the posterior expected
+variance.
 
 
 <details>

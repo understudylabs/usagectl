@@ -63,7 +63,6 @@ class Progress:
         seconds = round(monotonic() - self.started)
         self.update(self.total, force=True)
         self.complete(words.READ_STEP, words.READ_RESULT.format(logs=logs, seconds=seconds))
-        return seconds
 
     def axis(self, index, labels):
         step = words.AXIS_STEPS[index]
@@ -83,12 +82,12 @@ def axes(shares, limits, method):
     for index, (counts, score, (left, right), limit) in enumerate(zip(
             shares, card.percentages(shares), card.SCALE_LABELS, limits)):
         detail = card.share_detail(index, score, limit, method, counts=counts)
-        yield left, right, card.axis_position(index, score, method), limit, card.axis_verdict(index, score, limit, method), detail
+        yield (left, right, score, card.axis_position(index, score, method), limit,
+               card.axis_verdict(index, score, limit, method), detail)
 
 
-def summary(shares, seconds):
-    timing = "" if seconds is None else words.SCORE_TIME.format(seconds=seconds)
-    return words.SESSION_SUMMARY.format(total=shares[1][1], days=HISTORY_DAYS, timing=timing)
+def summary(shares):
+    return words.SESSION_SUMMARY.format(total=shares[1][1], days=HISTORY_DAYS)
 
 
 def _wrapped(text, spaces):
@@ -96,20 +95,22 @@ def _wrapped(text, spaces):
     return wrap(text, width=78, initial_indent=indent, subsequent_indent=indent)
 
 
-def plain(code, shares, seconds, *, method=None, limits=None):
+def plain(code, shares, *, method=None, limits=None):
     name, description = card.TYPES[code]
     title = words.TITLE.format(name=name, code=code, family=card.FAMILIES[code[:2]])
     lines = [DRAWINGS[code], "", *_wrapped(title, 2), *_wrapped(description, 2)]
     limits = card.reference_lines(method, limits)
     population = method in card.POPULATIONS
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
-    for left, right, position, limit, verdict, detail in axes(shares, limits, method):
+    for left, right, score, position, limit, verdict, detail in axes(shares, limits, method):
         lines.extend(("", *_wrapped(verdict, 2)))
         for sentence in detail:
             lines.extend(_wrapped(sentence, 4))
         bar = list("─" * 21)
         tick = None if population else (limit + 2) // 5
         dot = None if position is None else int((position + 2.5) / 5)
+        if population and dot == 10:
+            dot = 9 if score < limit else 11
         if tick is not None:
             bar[tick] = "┼"
         if dot is not None:
@@ -118,20 +119,20 @@ def plain(code, shares, seconds, *, method=None, limits=None):
         if tick is not None and dot == tick:
             lines.append(" " * (label_width + 3 + tick) + "┼")
     lines.append("")
-    lines.extend(_wrapped(summary(shares, seconds), 2))
+    lines.extend(_wrapped(summary(shares), 2))
     body = "\n".join(lines) + "\n"
     digest = sha256(body.encode("utf-8")).hexdigest()[:6]
     return body + words.REPORT_INTEGRITY.format(version=__version__, digest=digest) + "\n"
 
 
-def html(code, shares, seconds, *, method=None, limits=None):
+def html(code, shares, *, method=None, limits=None):
     name, description = card.TYPES[code]
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
     cards = []
     limits = card.reference_lines(method, limits)
     population = method in card.POPULATIONS
-    for left, right, position, limit, verdict, detail in axes(shares, limits, method):
+    for left, right, _, position, limit, verdict, detail in axes(shares, limits, method):
         if population:
             dot = "" if position is None else (
                 '<svg viewBox="0 0 240 8" preserveAspectRatio="none">'
@@ -176,7 +177,7 @@ figure>svg{{display:block;height:auto;width:100%;max-width:400px;margin-inline:a
 </style>
 <main><article><p class="eyebrow">{escape(family)} <span>{code}</span></p>
 <h1>{escape(words.INSTRUMENT_NAME.format(name=name))}</h1><p class="description">{escape(description)}</p>
-<ul>{''.join(cards)}</ul><footer>{escape(summary(shares, seconds))}</footer></article>
+<ul>{''.join(cards)}</ul><footer>{escape(summary(shares))}</footer></article>
 <figure>{card.svg(code, personal=False)}</figure></main>
 </html>
 '''

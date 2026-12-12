@@ -204,12 +204,14 @@ class PersonaTest(unittest.TestCase):
         write_sessions(self.home, 180)
         outputs, results = [], []
         with patch.object(persona.subprocess, "Popen", side_effect=AssertionError("Unexpected window")):
-            for host in ("claude", "codex", "local"):
-                if host == "local":
-                    status, out, _ = self.command(stdin="Don't publish\n", terminal=True)
-                else:
-                    status, out, _ = self.command(agent=host)
+            for host, seconds in (("claude", 6), ("codex", 1), ("local", 3)):
+                with patch.object(persona.report, "monotonic", side_effect=(0, seconds)):
+                    if host == "local":
+                        status, out, err = self.command(stdin="Don't publish\n", terminal=True)
+                    else:
+                        status, out, err = self.command(agent=host)
                 self.assertEqual(status, 0)
+                self.assertIn(f"180 logs ({seconds} s)", err.splitlines()[0])
                 self.assertNotIn(UNTRUSTED, out)
                 self.assertRegex(out, rf"PNG: ~/\.usagectl-persona/{host}/card\.png\n$")
                 location = self.location.parent / host
@@ -219,17 +221,15 @@ class PersonaTest(unittest.TestCase):
                 self.assertFalse((location / "progress.json").exists())
                 if os.name == "posix":
                     self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
-                saved_result = json.loads(saved.read_text())
-                self.assertIsInstance(saved_result.pop("seconds"), int)
-                results.append(saved_result)
-                report_body, _ = out.split("\npersona ", 1)
-                outputs.append(re.sub(r"in \d+ s\.", "in N s.", report_body))
+                results.append(json.loads(saved.read_text()))
+                outputs.append(out[:out.index("PNG: ")].encode("utf-8"))
         self.assertEqual(outputs, [outputs[0]] * 3)
         for text in ("The Violin · BPCS · Strings", "You changed code in 100% of your sessions with tools (180 of 180).",
                      "0% of your sessions were a single request handed over (0 of 180).",
                      "You stepped in during 100% of your multi-message sessions (180 of 180).",
                      "0% of your sessions ran long (0 of 180)."):
-            self.assertIn(text, outputs[0])
+            self.assertIn(text.encode("utf-8"), outputs[0])
+        self.assertRegex(outputs[0], rb"\npersona \S+ .+ report [0-9a-f]{6}\n\Z")
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
 
@@ -256,6 +256,7 @@ class PersonaTest(unittest.TestCase):
         self.assertIn("<h1>The Violin</h1>", page)
         self.assertIn("You changed code in 100% of your sessions with tools (20 of 20).", page)
         self.assertIn("A typical developer: 55%.", page)
+        self.assertIn("<footer>20 sessions you typed in, last 90 days, scored on this laptop.</footer>", page)
         self.assertIn("<figure><svg", page)
         self.assertEqual(page.count('class="track population"'), 4)
         self.assertIn("default-src 'none'", page)
