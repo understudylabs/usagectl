@@ -68,7 +68,7 @@ Stop and wait. On yes, ask for a name (optional, Enter to skip) and a location
 these from a profile, machine settings, sessions or another source. They are
 public text, each at most 40 characters; no URLs or markup.
 
-Preview the exact outgoing fields, substituting only the optional values the
+Preview the exact outgoing card fields, substituting only the optional values the
 person supplied (omit their flags when skipped; quote shell arguments safely):
 
 ```sh
@@ -85,14 +85,16 @@ that exact command with `--confirm RECEIPT` instead of `--preview`, using that
 actual receipt. If the preview changed or expired, preview again and ask again. The CLI prints the public link and the removal command. Show both.
 On HTTP 429, the CLI keeps that receipt and explains when to try again. Retry
 only when the person asks, with the same fields and receipt while unexpired;
-otherwise preview again and ask again. Never retry an uncertain publication.
+otherwise preview again and ask again. If publication still cannot be confirmed
+after the CLI retries, do not publish again; use the printed `unpublish` command.
 Keep the publication ID for sharing; never open its private deletion receipt,
-print its delete token, or send that token anywhere except through unpublish.
+print its delete token, or send that token yourself. The CLI manages the private
+removal key and request ID separately from the previewed card fields.
 The person can remove their most recent publication with
 `uvx usagectl@0.6.0 persona unpublish`, or use the printed
 `uvx usagectl@0.6.0 persona unpublish -- ID` command for a specific publication.
 On no, or if publication fails/offline, keep the saved PNG and the fallback /c
-link. Do not retry an uncertain publish automatically.
+link.
 
 Then ask: **Share your card on X or LinkedIn? [x/l/skip]** Stop and wait.
 On skip, stop the sharing flow. On x or l, explain that this opens an editor;

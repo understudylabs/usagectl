@@ -108,7 +108,8 @@ The card fields are the instrument, type, source, scoring method, raw scores,
 and optional name and location.
 The locally computed `midturn` field is the share of multi-message sessions where you stepped in or typed during a response (null if none had multiple messages); it is stored to help set a future Controller cutoff and is never shown on the card.
 It sends no sessions, excerpts or image. Remove a publication with
-`uvx usagectl persona unpublish`; the private deletion token stays on your device.
+`uvx usagectl persona unpublish`; Persona saves a private removal receipt before sending the request,
+so you can remove the card even if publication cannot be confirmed.
 
 Then you can open an X or LinkedIn post editor. Nothing posts automatically.
 On macOS, X also copies the standard instrument PNG: paste it with Cmd+V and

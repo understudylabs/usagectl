@@ -199,6 +199,11 @@ def _publication_path(home, identifier):
     return _publication_folder(home) / (identifier + ".json")
 
 
+def _pending_publication_path(home, identifier):
+    social.publication_id(identifier)
+    return _publication_folder(home) / (identifier + ".pending")
+
+
 def _remove_command(identifier):
     return f"uvx usagectl@{__version__} persona unpublish -- {identifier}"
 
@@ -220,7 +225,10 @@ def _publish_card(location, args, out, err, stdin):
         with _run_lock(_publication_folder(location.parent.parent)):
             _save(preview_path, {"code": code, "digest": digest, "expires": time.time() + CONSENT_SECONDS})
         out.write("Preview receipt: " + code + "\n")
-    out.write("Exactly these fields will be sent to " + social.SHARE_BASE + ":\n")
+    if args.source == "local" and "midturn" in fields:
+        out.write("Midturn is the share of multi-message sessions where you stepped in or typed during a response "
+                  "(null if none); it helps set a future Controller cutoff and is never shown on the card.\n")
+    out.write("Exactly these card fields will be sent to " + social.SHARE_BASE + ":\n")
     out.write(json.dumps(fields, ensure_ascii=False, indent=2) + "\n")
     out.flush()
     if args.preview:
@@ -238,32 +246,27 @@ def _publish_card(location, args, out, err, stdin):
                     or preview["expires"] < time.time()):
                 raise ValueError("Publication preview expired or changed. Preview the new fields and ask for confirmation again.")
             preview_path.unlink()
+        pending = publisher.pending_receipt()
+        pending_path = _pending_publication_path(home, pending["request_id"])
+        _save(pending_path, pending)
         try:
-            receipt = publisher.publish(fields)
-        except publisher.RateLimited as error:
-            if args.confirm:
+            receipt = publisher.publish(fields, pending)
+        except publisher.Unconfirmed:
+            raise
+        except ValueError as error:
+            pending_path.unlink()
+            if args.confirm and isinstance(error, publisher.RateLimited):
                 try:
                     _save(preview_path, preview)
                 except OSError:
                     raise ValueError(str(error) + " Preview and approve again before retrying; the approval could not be saved.") from None
             raise
         try:
-            _save(_publication_path(home, receipt["id"]), receipt)
+            _save(pending_path, receipt)
+            pending_path.replace(_publication_path(home, receipt["id"]))
         except OSError:
-            try:
-                publisher.unpublish(receipt)
-            except (OSError, ValueError):
-                recovery = home / ".usagectl-persona" / ("recovery-" + receipt["id"] + ".json")
-                try:
-                    _write(recovery, json.dumps(receipt) + "\n")
-                except OSError:
-                    raise ValueError("Publication ID: " + receipt["id"] + ". Local deletion receipt could not be saved "
-                                     "and rollback is unconfirmed. Do not publish again. Contact the share-site operator "
-                                     "with this ID to remove the card; no deletion token was printed.") from None
-                raise ValueError("Publication ID: " + receipt["id"] + ". Rollback is unconfirmed. A private recovery "
-                                 "receipt was saved. Run: " + _remove_command(receipt["id"])) from None
-            raise ValueError("Could not save the deletion receipt. The published card was removed automatically; "
-                             "nothing remains published.") from None
+            raise ValueError("The card was published, but its receipt could not be finalized. "
+                             "The deletion receipt is still saved. Run: " + _remove_command(pending["request_id"])) from None
     out.write("Published card: " + receipt["url"] + "\n")
     out.write("Remove it with: " + _remove_command(receipt["id"]) + "\n")
     return receipt["id"]
@@ -274,13 +277,15 @@ def _unpublish(home, identifier, out):
     folder = _publication_folder(home)
     with _run_lock(folder):
         if identifier is None:
-            paths = sorted([*folder.glob("*.json"), *folder.parent.glob("recovery-*.json")],
+            paths = sorted([*folder.glob("*.json"), *folder.glob("*.pending"), *folder.parent.glob("recovery-*.json")],
                            key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
             if not paths:
                 raise ValueError("No saved publication found.")
             path = paths[0]
         else:
             path = _publication_path(home, identifier)
+            if not path.is_file():
+                path = _pending_publication_path(home, identifier)
             if not path.is_file():
                 path = folder.parent / ("recovery-" + identifier + ".json")
         try:
@@ -298,7 +303,10 @@ def _unpublish(home, identifier, out):
             path.unlink()
         except OSError:
             raise ValueError("The published card is gone, but the local deletion receipt could not be removed.") from None
-    out.write("Removed published card: " + receipt["url"] + "\n")
+    if "request_id" in receipt:
+        out.write("Removed pending publication.\n")
+    else:
+        out.write("Removed published card: " + receipt["url"] + "\n")
     return 0
 
 
