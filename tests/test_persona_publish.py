@@ -545,28 +545,22 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(opener.return_value.open.call_count, 4)
 
     @patch.object(publisher, "build_opener")
-    def test_unpublish_skips_expired_pending_receipts_with_no_card(self, opener):
-        newest, newest_target = self.save_pending_receipt()
-        next_pending, next_target = self.save_pending_receipt()
+    def test_unpublish_keeps_earlier_cards_when_no_card_is_found(self, opener):
+        pending, pending_target = self.save_pending_receipt()
         url = social.SHARE_BASE + "/p/test-card"
         published = self.save_deletion_receipt(url)
-        for path, age in ((newest, 601), (next_pending, 602), (published, 603)):
+        for path, age in ((pending, 601), (published, 602)):
             os.utime(path, (NOW - age, NOW - age))
         request = opener.return_value.open
-        response = request.return_value.__enter__.return_value
-        response.status = 204
-        published_target = social.SHARE_BASE + "/api/publish/test-card"
-        response.geturl.return_value = published_target
-        request.side_effect = [HTTPError(target, 404, "not found", {}, None)
-                               for target in (newest_target, next_target)] + [request.return_value]
+        request.side_effect = HTTPError(pending_target, 404, "not found", {}, None)
         with patch.object(persona.time, "time", return_value=NOW):
             status, output, error = self.command("persona", "unpublish")
         self.assertEqual((status, error), (0, ""))
-        self.assertEqual(output.count("Cleared a pending publication receipt"), 2)
-        self.assertIn("Removed published card: " + url, output)
-        self.assertEqual([call.args[0].full_url for call in request.call_args_list],
-                         [newest_target, next_target, published_target])
-        self.assertFalse(any(path.exists() for path in (newest, next_pending, published)))
+        self.assertIn("No card was found for the last publication. Nothing else was removed.", output)
+        self.assertIn(f"uvx usagectl@{__version__} persona unpublish -- <id>", output)
+        self.assertEqual([call.args[0].full_url for call in request.call_args_list], [pending_target])
+        self.assertFalse(pending.exists())
+        self.assertTrue(published.exists())
 
 
 if __name__ == "__main__":
