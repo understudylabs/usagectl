@@ -43,7 +43,7 @@ packages = ["usagectl", "usagectl.harnesses"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-usagectl = ["data/*.json", "data/persona-cards/*.png"]
+usagectl = ["data/*.json", "data/persona-cards/*.png", "data/persona-cards/white/*.png"]
 
 [tool.setuptools.dynamic]
 version = {attr = "usagectl.__version__"}

@@ -82,7 +82,8 @@ class LinksTest(unittest.TestCase):
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
     def test_linkedin_prefills_the_composer_without_changing_clipboard(self, run):
-        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), io.StringIO())
+        out = io.StringIO()
+        social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out)
         self.assertEqual(run.call_count, 1)
         argv = run.call_args.args[0]
         self.assertEqual(argv[0], "open")
@@ -90,6 +91,21 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(fields["shareActive"], ["true"])
         self.assertEqual(fields["text"], [social.share_url("BPCM", "claude") + "\n\n" +
                                           social.post_text("BPCM") + " #whatinstrumentareyou"])
+        self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM", theme="blue")), out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    def test_linkedin_post_surfaces_selected_theme_png_path(self, run):
+        for theme in card.THEMES:
+            with self.subTest(theme=theme):
+                out = io.StringIO()
+                social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out, theme=theme)
+                self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM", theme=theme)), out.getvalue())
+                fallback_out = io.StringIO()
+                social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), fallback_out,
+                                   linkedin_fallback=True, theme=theme)
+                self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM", theme=theme)),
+                              fallback_out.getvalue())
 
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
@@ -122,7 +138,7 @@ class LinksTest(unittest.TestCase):
     def test_x_still_opens_the_editor_if_image_copy_fails(self, copy, run):
         out = io.StringIO()
         social.open_editor("BPCM", "codex", "x", Path(__file__), out)
-        copy.assert_called_once_with("BPCM")
+        copy.assert_called_once_with("BPCM", theme="blue")
         self.assertEqual(run.call_args.args[0][0], "open")
         self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM")), out.getvalue())
         self.assertNotIn(words.EDITOR_PNG_COPIED, out.getvalue())
@@ -156,12 +172,24 @@ class LinksTest(unittest.TestCase):
     def test_packaged_asset_symlinks_are_rejected(self, run):
         with tempfile.TemporaryDirectory() as folder:
             data = Path(folder)
-            (data / "persona-cards").mkdir()
+            (data / "persona-cards" / "white").mkdir(parents=True)
             private = data / "private.png"
             private.write_bytes(b"private")
             (data / "persona-cards/BPCS.png").symlink_to(private)
-            with patch.object(card, "DATA", data), self.assertRaises(ValueError):
-                social.copy_png("BPCS")
+            (data / "persona-cards/white/BPCS.png").symlink_to(private)
+            with patch.object(card, "DATA", data):
+                with self.assertRaises(ValueError):
+                    social.copy_png("BPCS")
+                with self.assertRaises(ValueError):
+                    social.copy_png("BPCS", theme="white")
+        run.assert_not_called()
+
+    @patch.object(social.sys, "platform", "linux")
+    @patch.object(social.subprocess, "run")
+    def test_white_theme_uses_white_standard_asset_path(self, run):
+        out = io.StringIO()
+        social.local_card("EPCM", out, theme="white")
+        self.assertIn(str(card.png_path("EPCM", theme="white")), out.getvalue())
         run.assert_not_called()
 
     @patch.object(social.sys, "platform", "linux")

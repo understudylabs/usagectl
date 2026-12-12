@@ -141,6 +141,8 @@ Persona shows a plain-text report with an instrument drawing, the four scales,
 counts, and cutoffs. The skill shows a self-contained HTML report in Orca or
 the plain-text report and card image in other chats. To save an HTML copy of
 your terminal result, run `uvx usagectl persona report --html my-instrument.html`.
+Pass `--card-theme white` (default: `blue`) to `persona`, `persona finish`,
+`persona report`, `persona copy-card`, or `persona post` for the white card variant.
 Share `card.png`: it shows only your instrument type and its four letters. You can
 optionally publish the card at `https://instruments.orchestra.ai`, adding a name and location
 (each optional). Persona shows the exact fields and waits for your confirmation

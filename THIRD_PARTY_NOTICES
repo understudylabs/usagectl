@@ -48,12 +48,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Persona card lettering uses Inter v4.1 and Bowlby One:
+Persona card lettering uses Inter v4.1:
 - Inter: Copyright (c) 2016 The Inter Project Authors, under SIL OFL 1.1.
   https://github.com/rsms/inter/blob/v4.1/LICENSE.txt
-- Bowlby One: Copyright (c) 2011 by vernon adams (vern@newtypography.co.uk),
-  with Reserved Font Names "Bowlby" "Bowlby One" and "Bowlby One SC".
-  https://github.com/google/fonts/tree/5df13fc147bd59c2bef2746ae1707fcfe058fd4e/ofl/bowlbyone
 The font files are not distributed with usagectl. The following SIL OFL 1.1
 license covers the glyph outlines used on the cards.
 
