@@ -143,6 +143,7 @@ def _notice(location, folders, agent=None):
     if agent:
         notice.append("Your agent shows the instrument and four scores in chat, so its provider sees those results.")
     notice.append(f"Card files and scores are saved under {_folder_text(location)}/")
+    notice.append("Persona saves a private cache of counts and session IDs under ~/.usagectl-persona/; it contains no message text.")
     return "\n".join(notice) + "\n"
 
 
@@ -380,7 +381,7 @@ def _midturn_percentage(rows):
 def _collect(location, home, env, now, out, err):
     for filename in ("card.svg", "card.png", "card.json", "scores.json", "status.txt"):
         (location / filename).unlink(missing_ok=True)
-    rows, _ = sessions.collect(home, env, now)
+    rows, _ = sessions.collect(home, env, now, cache_path=location.parent / "session-summaries.cache")
     shares = card.shares(sessions.local_label(row) for row in rows)
     if len(rows) < MIN_CARD:
         message = f"Only {len(rows)} typed sessions found; need at least {MIN_CARD}. No card made.\n"

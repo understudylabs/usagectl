@@ -311,6 +311,64 @@ class PersonaTest(unittest.TestCase):
         rows, stats = sessions.collect(self.home, self.env, NOW)
         self.assertEqual((len(rows), stats["repeated_template"]), (4, 5))
 
+    def test_cache_matches_serial_and_parallel_after_updates_and_deletion(self):
+        write_sessions(self.home, 20)
+        root = self.location.parent
+        root.mkdir(mode=0o700)
+        cache = root / "summaries.cache"
+
+        def collect(**options):
+            return sessions.collect(self.home, self.env, NOW, **options)
+
+        original = collect(workers=1)
+        self.assertEqual(collect(workers=2, cache_path=cache), original)
+        self.assertNotIn(UNTRUSTED.encode(), cache.read_bytes())
+        self.assertNotIn(b"build a synthetic color picker", cache.read_bytes())
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(cache.stat().st_mode), 0o600)
+        with patch.object(sessions, "_parse", side_effect=AssertionError("unchanged log was read")):
+            self.assertEqual(collect(workers=1, cache_path=cache), original)
+
+        changed = self.home / ".claude/projects/example/example-1.jsonl"
+        write(changed, [claude_user("Read the new synthetic palette."), claude_user("Actually, use orange.")])
+        with patch.object(sessions, "_parse", wraps=sessions._parse) as parse:
+            updated = collect(workers=1, cache_path=cache)
+            self.assertEqual(parse.call_count, 1)
+        self.assertEqual(updated, collect(workers=1))
+        self.assertNotEqual(updated, original)
+
+        changed.unlink()
+        with patch.object(sessions, "_parse", side_effect=AssertionError("unchanged log was read")):
+            reduced = collect(workers=1, cache_path=cache)
+        self.assertEqual(reduced, collect(workers=1))
+        self.assertNotIn(str(changed).encode(), cache.read_bytes())
+
+        cache.write_bytes(cache.read_bytes().replace(b"example-2.jsonl", b"example-x.jsonl"))
+        with patch.object(sessions, "_parse", wraps=sessions._parse) as parse:
+            self.assertEqual(collect(workers=1, cache_path=cache), reduced)
+            self.assertEqual(parse.call_count, 19)
+        with patch.object(sessions, "_parse", side_effect=AssertionError("rebuilt cache was not reused")):
+            self.assertEqual(collect(workers=1, cache_path=cache), reduced)
+
+    def test_cache_reconsiders_timestamps_when_clock_changes(self):
+        path = self.home / ".codex/sessions/timing.jsonl"
+        write(path, [codex_user("Read this synthetic file."),
+                     codex_user("Actually, use another one.", timestamp=NOW + 60)])
+        self.location.parent.mkdir(mode=0o700)
+        cache = self.location.parent / "summaries.cache"
+        for now, end in ((NOW, NOW - 1200), (NOW + 60, NOW + 60), (NOW, NOW - 1200)):
+            rows, stats = sessions.collect(self.home, self.env, now, cache_path=cache)
+            self.assertEqual(rows[0]["end"], end)
+            self.assertEqual((rows, stats), sessions.collect(self.home, self.env, now))
+
+    def test_bookkeeping_keeps_machine_metadata_even_with_escaped_keys(self):
+        path = self.home / ".claude/projects/example/metadata.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"type":"file-history-snapshot","\\u0069sNonInteractive":true}\n'
+                        + json.dumps({"timestamp": NOW, **claude_user("Check the synthetic palette.")}) + "\n")
+        rows, stats = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual((len(rows), stats["machine_started"]), (0, 1))
+
     def test_missing_tools_exclude_only_the_builder_axis(self):
         folder = self.home / ".codex/sessions"
         for index, word in enumerate("amber birch coral dune ember fjord gray hazel indigo jade khaki lilac mint navy ochre pink quartz red sand teal".split()):

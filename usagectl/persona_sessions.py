@@ -1,20 +1,26 @@
 """Private typed-session detection and activity scoring for Persona only."""
 
+import hashlib
 import json
 import os
 import re
 import shlex
 from collections import Counter, deque
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
-from . import persona_links as links
-from .attribution import ACTIVE_GAP_S, Origins
+from . import persona_cache, persona_links as links
+from .attribution import ACTIVE_GAP_S, Origins, tilde
 from .harnesses import claude_code, codex
 from .traces import Call, parse_ts
 
 HISTORY_DAYS = 90
 TEMPLATE_REPEATS = 5
 MAX_ROW = 1024 * 1024
+CLAUDE_BOOKKEEPING = (b'{"type":"file-history-snapshot",', b'{"type":"queue-operation",')
+CLAUDE_RELEVANT = re.compile(rb'"(?:user|assistant|attachment|cwd|entrypoint|sessionId|isNonInteractive|source|'
+                             rb'parentSessionId|parent_session_id|parent_thread_id)"|\\u')
 QUEUED_IDS = ("source_uuid", "delivery_id")
 TOOLS = {
     "edit": {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "edit_file", "create_file"},
@@ -150,9 +156,11 @@ def _text(content):
                      if block.get("type") in ("text", "input_text", "output_text") and isinstance(block.get("text"), str))
 
 
-def _session_rows(path, reader):
+def _session_rows(path, reader, is_claude=False):
     for line in _rows(path, reader):
         if len(line) > MAX_ROW:
+            continue
+        if is_claude and line.startswith(CLAUDE_BOOKKEEPING) and not CLAUDE_RELEVANT.search(line):
             continue
         try:
             row = json.loads(line)
@@ -176,7 +184,7 @@ def _message_ids(record, keys):
 
 
 def _queued_prompt_ids(path, reader):
-    return {identifier for row in _session_rows(path, reader) if (attachment := _queued_prompt(row))
+    return {identifier for row in _session_rows(path, reader, True) if (attachment := _queued_prompt(row))
             for identifier in _message_ids(attachment, QUEUED_IDS)}
 
 
@@ -416,7 +424,7 @@ def _parent_id(meta):
                  if isinstance(meta.get(key), str) and meta[key]), None)
 
 
-def _session(path, harness, origins, cutoff, now, reader, directory_parent=None, queued_user_ids=None):
+def _session(path, harness, origins, now, reader, directory_parent=None, queued_user_ids=None):
     is_claude = harness == claude_code.NAME
     session_id = os.path.basename(path).removesuffix(".zst").removesuffix(".jsonl")
     if directory_parent:
@@ -427,6 +435,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
     first_injected_prompt_seen = False
     meta = {}
     timestamps = []
+    future = None
     template = ""
     turns = 0
     mid_turns = 0
@@ -443,7 +452,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
     machine_session = bool(directory_parent)
     injected_turns = 0
     codex_turn_open = codex_turn_has_input = False
-    for row in _session_rows(path, reader):
+    for row in _session_rows(path, reader, is_claude):
         kind = row.get("type")
         stamp = parse_ts(row.get("timestamp"))
         payload = row.get("message" if is_claude else "payload")
@@ -463,7 +472,7 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
             if not directory_parent and (mid_turn := _queued_prompt(row)):
                 identifiers = _message_ids(mid_turn, QUEUED_IDS)
                 if queued_user_ids is None and not identifiers.isdisjoint(seen_users):
-                    return _session(path, harness, origins, cutoff, now, reader, directory_parent,
+                    return _session(path, harness, origins, now, reader, directory_parent,
                                     queued_user_ids=_queued_prompt_ids(path, reader))
                 user = identifiers.isdisjoint(seen_queued)
                 seen_queued.update(identifiers)
@@ -477,9 +486,9 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
                 if user and queued_user_ids is None:
                     seen_users.update(identifiers)
             if kind == "assistant" and payload.get("model") != "<synthetic>":
-                reply = _text(content).strip()
-                if reply and not sidechain:
-                    asked |= "?" in reply or "？" in reply
+                if not (machine_session or parents or sidechain or asked):
+                    reply = _text(content)
+                    asked = "?" in reply or "？" in reply
                 for block in _objects(content):
                     if block.get("type") == "tool_use":
                         asked |= not sidechain and block.get("name") == "AskUserQuestion"
@@ -524,10 +533,11 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
                                       _text(block.get("content")))
                     if match:
                         children.add(match[1] or match[2])
-                refusals = sum(bool(INTERRUPT.match(block["content"])) for block in _objects(content)
-                               if user and block.get("type") == "tool_result" and isinstance(block.get("content"), str))
-                interrupts += refusals
-                after_interrupt |= bool(refusals)
+                if user and not (machine_session or parents):
+                    refusals = sum(bool(INTERRUPT.match(block["content"])) for block in _objects(content)
+                                   if block.get("type") == "tool_result" and isinstance(block.get("content"), str))
+                    interrupts += refusals
+                    after_interrupt |= bool(refusals)
         else:
             item = payload.get("type")
             if kind == "event_msg" and item in ("task_started", "turn_started"):
@@ -544,10 +554,10 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
                 if parent := _parent_id(meta):
                     parents.add(parent)
             user = kind == "response_item" and item == "message" and payload.get("role") == "user"
-            if kind == "response_item" and item == "message" and payload.get("role") == "assistant":
-                reply = _text(content).strip()
-                if reply:
-                    asked |= "?" in reply or "？" in reply
+            if (kind == "response_item" and item == "message" and payload.get("role") == "assistant"
+                    and not (machine_session or parents or asked)):
+                reply = _text(content)
+                asked = "?" in reply or "？" in reply
             if kind == "response_item" and item in ("function_call", "custom_tool_call", "local_shell_call",
                                                      "web_search_call", "image_generation_call", "computer_call"):
                 asked |= payload.get("name") == "request_user_input"
@@ -617,7 +627,9 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
             if context_stripped and injected and not first_injected_prompt_seen and not INTERRUPT.match(raw):
                 first_injected_prompt_seen = True
                 prompt_ids, prompt_parents, prompt_sessions = links.prompt_links(context_stripped, harness)
-            if not synthetic and INTERRUPT.match(text):
+            if machine_session or parents:
+                pass
+            elif not synthetic and INTERRUPT.match(text):
                 interrupts += 1
                 after_interrupt = True
             elif injected or not text:
@@ -633,33 +645,58 @@ def _session(path, harness, origins, cutoff, now, reader, directory_parent=None,
                 codex_turn_has_input = codex_turn_open
                 asked = after_interrupt = False
         if (not is_claude or not sidechain or directory_parent) and (user or kind in ("assistant", "response_item", "event_msg")):
-            if stamp is not None and stamp <= now:
-                timestamps.append(stamp)
+            if stamp is not None:
+                if stamp <= now:
+                    timestamps.append(stamp)
+                elif future is None or stamp < future:
+                    future = stamp
     metadata = {key: meta[key] for key in ("cwd", "entrypoint", "originator") if isinstance(meta.get(key), str)}
     _count_codex_actions(tools, files, commands, codex_calls, codex_outcomes, codex_events, metadata.get("cwd", ""))
     origin, _ = origins.tag(Call(harness, None, 0, "?", session_id=str(session_id), **metadata))
-    reason = None
-    if machine_session or parents or origin in ("workflow", "subagent", "codex/exec"):
-        reason = "machine_started"
-    elif not turns:
-        reason = "machine_started" if machine_opened or origin.endswith(("/automation", "/bot")) else "no_typed_text"
-    elif not timestamps or max(timestamps) < cutoff:
-        reason = "outside_window"
     times = sorted(set(timestamps))
-    active = sum(min(ACTIVE_GAP_S, after - before) for before, after in zip(times, times[1:]))
+    active = (0 if machine_session or parents else
+              sum(min(ACTIVE_GAP_S, after - before) for before, after in zip(times, times[1:])))
     if directory_parent:
         parents.add(directory_parent)
-    return reason, {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
+    cwd = metadata.get("cwd")
+    return {"id": str(session_id), "harness": harness, "end": times[-1] if times else 0, "turns": turns,
                   "mid_turns": mid_turns,
-                  "origin": origin, "injected_turns": injected_turns, "parents": parents, "children": children,
-                  "aliases": aliases, "launches": launches,
-                  "raw_cwd": metadata.get("cwd"),
-                  "prompt_ids": prompt_ids, "prompt_parents": prompt_parents, "prompt_sessions": prompt_sessions,
+                  "origin": origin, "injected_turns": injected_turns, "parents": sorted(parents), "children": sorted(children),
+                  "aliases": sorted(aliases), "launches": [(sorted(refs), sorted(map(_digest, paths)), stamp)
+                                                           for refs, paths, stamp in launches],
+                  "workspace_id": _digest(cwd) if cwd else None,
+                  "prompt_ids": sorted(prompt_ids), "prompt_parents": sorted(prompt_parents),
+                  "prompt_sessions": sorted(prompt_sessions),
                   "start": times[0] if times else None,
                   "directory_parent": directory_parent, "inline": inline,
-                  "template": template, "redirected": redirected,
+                  "template": _digest(template), "redirected": redirected,
                   "active_seconds": active, "interrupts": interrupts,
+                  "machine_session": machine_session, "machine_opened": machine_opened, "future": future,
+                  "orca_bot": bool(cwd and tilde(cwd, origins.home).startswith("~/.orca/bots/")),
                   "tools": dict(tools), "files": dict(files), "commands": dict(commands)}
+
+
+def _digest(value):
+    return hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _classify(session, cutoff, orca):
+    session = session.copy()
+    bot = session.pop("orca_bot")
+    identifier = session["id"]
+    if identifier in orca:
+        session["origin"] = "orca/automation" if orca[identifier] else "orca/bot" if bot else "orca/worker"
+    origin = session["origin"]
+    machine_session = session.pop("machine_session")
+    machine_opened = session.pop("machine_opened")
+    session.pop("future")
+    if machine_session or session["parents"] or origin in ("workflow", "subagent", "codex/exec"):
+        return "machine_started", session
+    if not session["turns"]:
+        return ("machine_started" if machine_opened or origin.endswith(("/automation", "/bot")) else "no_typed_text"), session
+    if session["start"] is None or session["end"] < cutoff:
+        return "outside_window", session
+    return None, session
 
 
 def _injected(text):
@@ -701,13 +738,13 @@ def _credit_children(found, records):
 
     for (harness, identifier), row in records.items():
         key = harness, identifier
-        for alias in row["aliases"] | {identifier.lower()}:
+        for alias in (*row["aliases"], identifier.lower()):
             aliases.setdefault(alias, set()).add(key)
         native_ids.setdefault((harness, identifier.lower()), set()).add(key)
         for reference in row["prompt_ids"]:
             prompt_ids.setdefault(reference, set()).add(key)
-        if row["raw_cwd"] and row["start"] is not None:
-            workspaces.setdefault(row["raw_cwd"], []).append(key)
+        if row["workspace_id"] and row["start"] is not None:
+            workspaces.setdefault(row["workspace_id"], []).append(key)
         for parent in row["parents"]:
             claim(explicit, key, (harness, parent), "sidechain" if parent == row["directory_parent"] else "parent metadata")
         for child in row["children"]:
@@ -757,51 +794,128 @@ def _credit_children(found, records):
         row["builder_gain"] = bool(builder_links) and not _build(row)
 
 
-def collect(home, env, now):
-    cutoff = now - HISTORY_DAYS * 86400
-    origins = Origins(str(home))
-    stats = Counter()
-    found, records = {}, {}
-    reader = codex.zstd_reader()
+def _candidates(home, env, cutoff, stats):
     for harness in (claude_code, codex):
         paths = sorted(set(harness.list_files(home, env)), key=lambda path: (path.endswith(".zst"), path))
         allowed = [Path(root).resolve() for root in harness.roots(home, env)]
+        directories = {}
         for path in paths:
             stats["files_seen"] += 1
-            real = Path(path).resolve()
-            if os.path.islink(path) or not any(real.is_relative_to(root) for root in allowed):
+            parent, name = os.path.split(path)
+            if parent not in directories:
+                directory = Path(parent).resolve()
+                directories[parent] = directory if any(directory.is_relative_to(root) for root in allowed) else None
+            directory = directories[parent]
+            if directory is None or os.path.islink(path):
                 stats["linked_file"] += 1
                 continue
-            directory_parent = (real.parent.parent.name if harness == claude_code and
-                                real.parent.name == "subagents" and real.name.startswith("agent-") else None)
-            if "workflows" in real.parts[:-1] or ("subagents" in real.parts[:-1] and not directory_parent):
+            directory_parent = (directory.parent.name if harness == claude_code and
+                                directory.name == "subagents" and name.startswith("agent-") else None)
+            if "workflows" in directory.parts or ("subagents" in directory.parts and not directory_parent):
                 stats["machine_started"] += 1
                 continue
             try:
-                if os.path.getmtime(path) < cutoff:
+                stat = os.stat(path)
+                if stat.st_mtime < cutoff:
                     stats["outside_window"] += 1
                     continue
-                reason, session = _session(path, harness.NAME, origins, cutoff, now, reader, directory_parent)
             except (OSError, TypeError, ValueError, RecursionError):
                 stats["unreadable"] += 1
                 continue
-            key = (session["harness"], session["id"])
-            if key not in records or records[key]["end"] < session["end"]:
-                records[key] = session
-            if reason:
-                stats[reason] += 1
+            yield (path, harness.NAME, directory_parent, stat.st_size, stat.st_mtime_ns)
+
+
+def _parse(candidate, origins, now, reader):
+    path, harness, directory_parent, _, _ = candidate
+    try:
+        return _session(path, harness, origins, now, reader, directory_parent)
+    except (OSError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def _init_worker(home, now, reader):
+    global _worker_args
+    _worker_args = Origins(home, orca_db=""), now, reader
+
+
+def _parse_worker(candidate):
+    return _parse(candidate, *_worker_args)
+
+
+def _parse_files(candidates, home, now, reader, workers):
+    if workers is None:
+        workers = min(os.cpu_count() or 1, 8) if sum(job[3] for job in candidates) >= 64 * 1024**2 else 1
+    if workers <= 1 or len(candidates) <= 1:
+        origins = Origins(str(home), orca_db="")
+        return [_parse(job, origins, now, reader) for job in candidates]
+    order = sorted(range(len(candidates)), key=lambda index: -candidates[index][3])
+    results = [None] * len(order)
+    try:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
+                                 initargs=(str(home), now, reader)) as pool:
+            jobs = (candidates[index] for index in order)
+            for index, result in zip(order, pool.map(_parse_worker, jobs, chunksize=4)):
+                results[index] = result
+    except (OSError, BrokenProcessPool):
+        return _parse_files(candidates, home, now, reader, 1)
+    return results
+
+
+def _summaries(candidates, home, now, reader, workers, cache_path):
+    if cache_path is None:
+        return _parse_files(candidates, home, now, reader, workers)
+    previous = persona_cache.load(cache_path)
+    entries, missing, pending, summaries = {}, [], [], {}
+    for job in candidates:
+        path, harness, parent, size, mtime = job
+        key = harness + ":" + path
+        signature = [size, mtime, parent, reader if path.endswith(".zst") else None]
+        fingerprint, summary = previous.get(key, (None, None))
+        if (fingerprint == signature and (summary["start"] is None or summary["end"] <= now)
+                and (summary["future"] is None or now < summary["future"])):
+            summaries[key] = summary
+            entries[key] = signature, summary
+        else:
+            missing.append(job)
+            pending.append((key, signature))
+    for (key, signature), summary in zip(pending, _parse_files(missing, home, now, reader, workers)):
+        summaries[key] = summary
+        if summary is not None:
+            entries[key] = signature, summary
+    if missing or len(entries) != len(previous):
+        persona_cache.save(cache_path, entries)
+    return (summaries[harness + ":" + path] for path, harness, *_ in candidates)
+
+
+def collect(home, env, now, *, workers=None, cache_path=None):
+    cutoff = now - HISTORY_DAYS * 86400
+    stats = Counter()
+    found, records = {}, {}
+    reader = codex.zstd_reader()
+    orca = Origins(str(home)).orca
+    candidates = list(_candidates(home, env, cutoff, stats))
+    for summary in _summaries(candidates, home, now, reader, workers, cache_path):
+        if summary is None:
+            stats["unreadable"] += 1
+            continue
+        reason, session = _classify(summary, cutoff, orca)
+        key = (session["harness"], session["id"])
+        if key not in records or records[key]["end"] < session["end"]:
+            records[key] = session
+        if reason:
+            stats[reason] += 1
+            continue
+        if key in found:
+            stats["duplicate"] += 1
+            if found[key]["end"] >= session["end"]:
                 continue
-            if key in found:
-                stats["duplicate"] += 1
-                if found[key]["end"] >= session["end"]:
-                    continue
-            found[key] = session
+        found[key] = session
     _credit_children(found, records)
     firsts = Counter(row["template"] for row in found.values())
     typed = []
     for row in found.values():
         template = row.pop("template")
-        for key in ("parents", "children", "aliases", "launches", "start", "directory_parent", "inline", "raw_cwd",
+        for key in ("parents", "children", "aliases", "launches", "start", "directory_parent", "inline", "workspace_id",
                     "prompt_ids", "prompt_parents", "prompt_sessions"):
             row.pop(key)
         if firsts[template] >= TEMPLATE_REPEATS:

@@ -27,7 +27,7 @@ It compares your on-device shares with reference-group cutoffs to choose the let
    pinned version even when `usagectl` is already installed:
 
    ```sh
-   uvx usagectl@0.6.0 persona --agent AGENT notice
+   uvx usagectl@0.6.1 persona --agent AGENT notice
    ```
 
    Show the whole notice and ask its consent question. Keep the one-time code.
@@ -35,13 +35,13 @@ It compares your on-device shares with reference-group cutoffs to choose the let
 2. Only after yes, substitute the actual consent code and run:
 
    ```sh
-   uvx usagectl@0.6.0 persona --agent AGENT begin CODE
+   uvx usagectl@0.6.1 persona --agent AGENT begin CODE
    ```
 
    Wait for the result. If the code expires or the CLI asks for a fresh notice,
    start again at `notice` and ask for consent again. Do not run `begin` twice
    with the same code. To show a saved result again or restore a missing PNG,
-   run `uvx usagectl@0.6.0 persona --agent AGENT finish` without reading logs again.
+   run `uvx usagectl@0.6.1 persona --agent AGENT finish` without reading logs again.
 3. Repeat the instrument line and the four score lines exactly as printed.
    Display the PNG inline as described below. “Controller: not enough to measure”
    is not a numerical score. If no card was made, show the CLI's reason and stop.
@@ -72,7 +72,7 @@ Preview the exact outgoing card fields, substituting only the optional values th
 person supplied (omit their flags when skipped; quote shell arguments safely):
 
 ```sh
-uvx usagectl@0.6.0 persona publish --from AGENT --name NAME --location LOCATION --preview
+uvx usagectl@0.6.1 persona publish --from AGENT --name NAME --location LOCATION --preview
 ```
 
 Show the complete preview and explain that it sends those fields to
@@ -91,8 +91,8 @@ Keep the publication ID for sharing; never open its private deletion receipt,
 print its delete token, or send that token yourself. The CLI manages the private
 removal key and request ID separately from the previewed card fields.
 The person can remove their most recent publication with
-`uvx usagectl@0.6.0 persona unpublish`, or use the printed
-`uvx usagectl@0.6.0 persona unpublish -- ID` command for a specific publication.
+`uvx usagectl@0.6.1 persona unpublish`, or use the printed
+`uvx usagectl@0.6.1 persona unpublish -- ID` command for a specific publication.
 On no, or if publication fails/offline, keep the saved PNG and the fallback /c
 link.
 
@@ -105,8 +105,8 @@ when not measurable). A published page also contains the name and location they 
 Only on yes, run the chosen command (`AGENT` is still claude or codex):
 
 ```sh
-uvx usagectl@0.6.0 persona post --from AGENT --to x
-uvx usagectl@0.6.0 persona post --from AGENT --to linkedin
+uvx usagectl@0.6.1 persona post --from AGENT --to x
+uvx usagectl@0.6.1 persona post --from AGENT --to linkedin
 ```
 
 If publication succeeded, add `--published=PUBLICATION_ID` to use its saved card link.
@@ -140,7 +140,7 @@ the post text for pasting. Inspect only this editor. If a card preview still
 does not appear, run:
 
 ```sh
-uvx usagectl@0.6.0 persona copy-card --from AGENT
+uvx usagectl@0.6.1 persona copy-card --from AGENT
 ```
 
 Only when copy-card reports a successful copy and the browser shares that
@@ -151,7 +151,7 @@ for confirmation. They review the editor and click Post themselves. Never
 click Post, Sign in, Send or any equivalent publishing control.
 
 If offline or the person declines a share link, offer the standard PNG clipboard
-option and wait for yes. Use `uvx --offline usagectl@0.6.0 persona copy-card --from AGENT`,
+option and wait for yes. Use `uvx --offline usagectl@0.6.1 persona copy-card --from AGENT`,
 or give the local PNG path already printed if the offline package is unavailable.
 Only suggest Cmd+V after a successful copy; otherwise give the printed standard
 asset path for manual attachment. Open no browser and

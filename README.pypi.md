@@ -98,6 +98,8 @@ produce the same type and scores in the terminal and either skill. Persona sends
 no session text to a model or to Orchestra. In the skill, the instrument and four
 scores appear in the chat, where your agent's provider can see those results.
 Card files and scores are saved under `~/.usagectl-persona/`.
+After consent, Persona also caches per-file counts and session identifiers there to speed up later scans.
+The cache is private and contains no message text.
 
 Share `card.png`: it shows only your instrument type and its four letters.
 The skill displays it in chat when the client supports inline images. You can
