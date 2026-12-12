@@ -154,7 +154,7 @@ def _notice(location, folders, agent=None):
 
 def _show_result(location, out):
     code, _, result = _card_result(location)
-    out.write(report.plain(code, result["shares"], result.get("seconds")))
+    out.write(report.plain(code, result["shares"], result.get("seconds"), method=result["method"]))
     try:
         _write(location / "card.png", card.png(code))
     except (OSError, ValueError):
@@ -375,8 +375,8 @@ def _terminal_followup(location, out, err, stdin):
 def _share(location, stdin, out, err):
     if not stdin.isatty():
         raise ValueError(words.NO_PIPED_SHARING)
-    _, scores, _ = _card_result(location)
-    line = "\n".join(card.score_lines(scores)) + "\n"
+    _, scores, result = _card_result(location)
+    line = "\n".join(card.score_lines(scores, method=result["method"])) + "\n"
     err.write(line)
     if _yes(stdin, err, words.SHARE):
         out.write(line)
@@ -412,7 +412,7 @@ def _collect(location, home, env, now, out, err):
     else:
         scores = card.percentages(shares)
         code = card.type_for(scores)
-        _write(location / "card.svg", card.svg(code, scores=scores))
+        _write(location / "card.svg", card.svg(code, scores=scores, method=card.METHOD))
         _save(location / "card.json", {"method": card.METHOD, "type": code, "shares": shares,
                                       "lines": list(card.REFERENCE_LINES), "midturn": _midturn_percentage(rows),
                                       "seconds": seconds})
@@ -436,7 +436,7 @@ def run(args, now, out, err, env, stdin):
             return 0
         if action == "report":
             code, _, result = _card_result(location)
-            _write(args.html, report.html(code, result["shares"], result.get("seconds")))
+            _write(args.html, report.html(code, result["shares"], result.get("seconds"), method=result["method"]))
             out.write(words.HTML_SAVED.format(path=args.html) + "\n")
             return 0
         _remove_legacy_runs(root)

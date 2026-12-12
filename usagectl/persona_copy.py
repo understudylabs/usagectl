@@ -73,16 +73,21 @@ STEP_COMPLETE = "{step:<34}{result}"
 TITLE = "The {name} · {code} · {family}"
 INSTRUMENT_NAME = "The {name}"
 AXIS_SHARES = (
-    "{percent}% of your sessions built",
-    "{percent}% were a single message",
-    "{percent}% you stepped in",
-    "{percent}% ran long",
+    "You changed code in {percent}% of your sessions.",
+    "{percent}% of your sessions were a single request handed over.",
+    "You stepped in during {percent}% of your multi-message sessions.",
+    "{percent}% of your sessions ran long.",
 )
-AXIS_SAMPLES = ("with tool calls", "sessions", "multi-message sessions", "sessions")
-AXIS_FIGURES = "{share} ({right} from {line}%)"
-AXIS_WITH_SAMPLE = "{detail} · {count}/{total} {sample}"
-SHARE_LINE = "{detail} {result}"
-NOT_MEASURABLE = "not enough to measure"
+AXIS_SAMPLES = ("sessions with tool calls", "sessions", "multi-message sessions", "sessions")
+AXIS_COUNT = "{count} of {total} {sample}"
+AXIS_VERDICT = "More of {article} {side} than most developers"
+AXIS_NEAR_VERDICT = "Leaning {side}, close to most developers"
+AXIS_LINE_VERDICT = "{side} side of the line"
+AXIS_NEAR_LINE_VERDICT = "Leaning {side}, close to the line"
+AXIS_TYPICAL = "A typical developer: {line}%."
+AXIS_LINE = "The line: {line}%."
+SHARE_LINE = "{verdict} — {detail}"
+NOT_MEASURABLE = "Not enough to measure."
 SESSION_SUMMARY = "{total} sessions you typed in, last {days} days, scored on this laptop{timing}."
 SCORE_TIME = " in {seconds} s"
 REPORT_INTEGRITY = "persona {version} · report {digest}"
@@ -99,7 +104,6 @@ UNKNOWN_INSTRUMENT = "Unknown Persona instrument or source."
 INVALID_INSTRUMENT = "Invalid instrument type"
 SCALES_DESCRIPTION = " Scales: {scales}."
 SCALE_DESCRIPTION = "{left} to {right}"
-SCALE_RULE = "{right} from {line}% of sessions"
 NO_CONTROLLER_EVIDENCE = " No Controller or Free spirit evidence."
 
 PREVIEW_RECEIPT = "Preview receipt: {code}"

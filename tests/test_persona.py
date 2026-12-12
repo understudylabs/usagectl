@@ -228,8 +228,9 @@ class PersonaTest(unittest.TestCase):
                 report_body, _ = out.split("\npersona ", 1)
                 outputs.append(re.sub(r"in \d+ s\.", "in N s.", report_body))
         self.assertEqual(outputs, [outputs[0]] * 3)
-        for text in ("The Violin · BPCS · Strings", "100% of your sessions built", "0% were a single message",
-                     "100% you stepped in", "0% ran long"):
+        for text in ("The Violin · BPCS · Strings", "You changed code in 100% of your sessions.",
+                     "0% of your sessions were a single request handed over.",
+                     "You stepped in during 100% of your multi-message sessions.", "0% of your sessions ran long."):
             self.assertIn(text, outputs[0])
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
@@ -255,7 +256,9 @@ class PersonaTest(unittest.TestCase):
             self.assertEqual(self.command("report", "--html", str(path), agent="claude"), (0, f"HTML: {path}\n", ""))
         page = path.read_text(encoding="utf-8")
         self.assertIn("<h1>The Violin</h1>", page)
-        self.assertIn("100% of your sessions built (Builder from 55%) · 20/20 with tool calls", page)
+        self.assertIn("You changed code in 100% of your sessions.", page)
+        self.assertIn("A typical developer: 55%.", page)
+        self.assertIn("20 of 20 sessions with tool calls", page)
         self.assertIn("<figure><svg", page)
         self.assertEqual(page.count('class="track"'), 4)
         self.assertIn("default-src 'none'", page)
@@ -319,9 +322,9 @@ class PersonaTest(unittest.TestCase):
         with patch.object(sessions, "collect", return_value=(rows, {})):
             status, out, _ = self.command(agent="claude")
         self.assertEqual(status, 0)
-        line = next(line for line in out.splitlines() if words.NOT_MEASURABLE in line)
-        self.assertIn("──────────┼──────────", line)
-        self.assertNotIn("●", line)
+        controller = next(block for block in out.split("\n\n") if words.NOT_MEASURABLE in block)
+        self.assertIn("───────┼─────────────", controller)
+        self.assertNotIn("●", controller)
         self.assertEqual(json.loads((self.location / "card.json").read_text())["shares"][2], [0, 0])
         axis = scale_rows((self.location / "card.svg").read_text())[2]
         self.assertIsNone(axis.find(f"{SVG_NS}circle"))
@@ -332,7 +335,7 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(self.command(agent="claude")[0], 0)
         self.assertEqual(self.command("share", "--from", "claude", stdin="no\n", terminal=True)[1], "")
         self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1],
-                         "\n".join(card.score_lines([100, 0, 100, 0])) + "\n")
+                         "\n".join(card.score_lines([100, 0, 100, 0], method=card.METHOD)) + "\n")
 
     def test_automation_does_not_crowd_out_human_typing(self):
         write_sessions(self.home, 20)
@@ -1317,17 +1320,17 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
                     scores = list(card.REFERENCE_LINES)
                     scores[index] = score
                     code = card.type_for(scores)
-                    row = scale_rows(card.svg(code, scores=scores))[index]
+                    row = scale_rows(card.svg(code, scores=scores, method=card.METHOD))[index]
                     mark = float(row.find(f"{SVG_NS}line").get("x1"))
                     dot = float(row.find(f"{SVG_NS}circle").get("cx"))
-                    self.assertEqual(mark, 200)
-                    expected = 114 + 86 * score / line if score < line else 200 + 86 * (score - line) / (100 - line)
-                    self.assertAlmostEqual(dot, expected, places=3)
+                    self.assertAlmostEqual(mark, 114 + 172 * line / 100, places=3)
+                    self.assertAlmostEqual(dot, 114 + 172 * score / 100, places=3)
                     favored = score >= line
                     self.assertEqual(code[index], axis[0] if favored else axis[2])
-                    caption = row.findall(f"{SVG_NS}text")[-1].text
-                    self.assertTrue(caption.startswith(f"{score}%"))
-                    self.assertTrue(caption.endswith(f"({axis[1]} from {line}%)"))
+                    verdict, caption, reference = [text.text for text in row.findall(f"{SVG_NS}g/{SVG_NS}text")]
+                    self.assertIn(axis[1] if favored else axis[3], verdict)
+                    self.assertIn(f"{score}%", caption)
+                    self.assertEqual(reference, f"A typical developer: {line}%.")
 
     def test_rounded_session_share_at_a_limit_matches_the_inclusive_side(self):
         for index, limit in enumerate(card.REFERENCE_LINES):

@@ -14,6 +14,7 @@ AXES = (("B", "Builder", "E", "Explorer"), ("D", "Delegator", "P", "Pair"),
 # Use rounded reference group medians and revise the cutoffs as the group grows.
 REFERENCE_LINES = (55, 25, 35, 55)
 WIDTH, HEIGHT = 400, 590
+PERSONAL_SCORED_HEIGHT = 711
 TYPES = words.INSTRUMENTS
 FAMILIES = {"BD": "Percussion", "BP": "Strings", "ED": "Brass", "EP": "Woodwinds"}
 SCALE_LABELS = tuple((axis[3], axis[1]) for axis in AXES)
@@ -55,25 +56,42 @@ def validate_scores(scores):
     return scores
 
 
+def _side(index, score, line):
+    left, right = SCALE_LABELS[index]
+    return right if score >= line else left
+
+
 def axis_result(index, score):
     if score is None:
         return words.NOT_MEASURABLE
-    left, right = SCALE_LABELS[index]
-    return words.AXIS_RESULT.format(side=right if score >= REFERENCE_LINES[index] else left)
+    return words.AXIS_RESULT.format(side=_side(index, score, REFERENCE_LINES[index]))
 
 
-def share_detail(index, score):
+def axis_verdict(index, score, line, method):
     if score is None:
         return words.NOT_MEASURABLE
-    return words.AXIS_FIGURES.format(share=words.AXIS_SHARES[index].format(percent=score),
-                                   right=SCALE_LABELS[index][1], line=REFERENCE_LINES[index])
+    side = _side(index, score, line)
+    near = abs(score - line) <= 5
+    if method == METHOD:
+        template = words.AXIS_NEAR_VERDICT if near else words.AXIS_VERDICT
+        return template.format(side=side, article="an" if side == "Explorer" else "a")
+    template = words.AXIS_NEAR_LINE_VERDICT if near else words.AXIS_LINE_VERDICT
+    return template.format(side=side)
 
 
-def score_lines(scores):
+def share_detail(index, score, line, method):
+    if score is None:
+        return ()
+    reference = words.AXIS_TYPICAL if method == METHOD else words.AXIS_LINE
+    return words.AXIS_SHARES[index].format(percent=score), reference.format(line=line)
+
+
+def score_lines(scores, *, method=None, lines=REFERENCE_LINES):
     validate_scores(scores)
-    return [f"{SCALE_LABELS[index][1]}: {words.NOT_MEASURABLE}" if score is None else
-            words.SHARE_LINE.format(detail=share_detail(index, score), result=axis_result(index, score))
-            for index, score in enumerate(scores)]
+    return [words.NOT_MEASURABLE if score is None else
+            words.SHARE_LINE.format(verdict=axis_verdict(index, score, line, method),
+                                    detail=" ".join(share_detail(index, score, line, method)))
+            for index, (score, line) in enumerate(zip(scores, lines))]
 
 
 def artwork(shapes):
@@ -92,37 +110,41 @@ def _outline(lines, glyphs):
     return "".join(groups)
 
 
-def scale_position(index, score):
-    line = REFERENCE_LINES[index]
-    return .5 * score / line if score < line else .5 + .5 * (score - line) / (100 - line)
+def _scale_x(percentage):
+    return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * percentage / 100
 
 
-def _scale_x(index, score):
-    return SCALE_LEFT + (SCALE_RIGHT - SCALE_LEFT) * scale_position(index, score)
-
-
-def _scales(scores, ink):
+def _scales(scores, ink, lines, method):
     rows = []
-    for index, (line, score) in enumerate(zip(REFERENCE_LINES, scores)):
-        row = SCALE_TOP + SCALE_STEP * index
-        limit = (SCALE_LEFT + SCALE_RIGHT) / 2
+    measured = scores is not None
+    if not measured:
+        scores = (None,) * len(AXES)
+    for index, (line, score) in enumerate(zip(lines, scores)):
+        row = (525 + 56 * index) if measured else SCALE_TOP + SCALE_STEP * index
+        limit = _scale_x(line)
         dot = "" if score is None else (
-            f'<circle cx="{_scale_x(index, score):g}" cy="{row:g}" r="4.5" fill="{ink}"/>')
+            f'<circle cx="{_scale_x(score):g}" cy="{row:g}" r="3.5" fill="{ink}"/>')
         left, right = SCALE_LABELS[index]
-        caption = share_detail(index, score) if any(s is not None for s in scores) else ""
-        rule = caption if score is None and caption else words.SCALE_RULE.format(right=right, line=line)
+        captions = ""
+        if measured:
+            verdict = axis_verdict(index, score, line, method)
+            captions = (f'<text x="26" y="{row - 37:g}" fill="{ink}" font-size="12" font-weight="bold">'
+                        f'{html.escape(verdict)}</text>')
+            captions += "".join(f'<text x="26" y="{row - offset:g}" fill="{ink}" font-size="10">'
+                                f'{html.escape(detail)}</text>' for offset, detail in
+                                zip((24, 12), share_detail(index, score, line, method)))
         rows.append(f'<g id="scale-{index + 1}">'
-                    f'<title>{html.escape(rule)}</title>'
+                    f'<title>{html.escape(words.SCALE_DESCRIPTION.format(left=left, right=right))}</title>'
+                    f'<g font-family="Arial, sans-serif">{captions}</g>'
                     f'<text x="26" y="{row + 3:g}" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{left}</text>'
                     f'<text x="374" y="{row + 3:g}" text-anchor="end" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{right}</text>'
                     f'<path d="M{SCALE_LEFT} {row:g}H{SCALE_RIGHT}" stroke="{ink}" stroke-width="2"/>'
-                    f'<line x1="{limit:g}" x2="{limit:g}" y1="{row - 4:g}" y2="{row + 4:g}" '
-                    f'stroke="{ink}" stroke-width="2"/>{dot}'
-                    f'<text x="200" y="{row - 9:g}" text-anchor="middle" fill="{ink}" font-family="Arial, sans-serif" font-size="10">{html.escape(caption)}</text></g>')
+                    f'<line x1="{limit:g}" x2="{limit:g}" y1="{row - 6:g}" y2="{row + 6:g}" '
+                    f'stroke="{ink}" stroke-width="2"/>{dot}</g>')
     return "".join(rows)
 
 
-def svg(code, *, scores=None, personal=True, data=None):
+def svg(code, *, scores=None, personal=True, data=None, method=None, lines=REFERENCE_LINES):
     if data is None:
         data = json.loads((DATA / "persona-card-design.json").read_text(encoding="utf-8"))
     name, tagline = TYPES[code]
@@ -135,18 +157,20 @@ def svg(code, *, scores=None, personal=True, data=None):
     letters = {letter: label for axis in AXES for letter, label in zip(axis[::2], axis[1::2])}
     description = f'{family}. {tagline} ' + ", ".join(letters[letter] for letter in code) + "."
     footer = ""
+    height = HEIGHT
     if personal:
-        scores = (None,) * len(AXES) if scores is None else scores
-        footer = _scales(scores, ink)
+        if scores is not None:
+            height = PERSONAL_SCORED_HEIGHT
+        footer = _scales(scores, ink, lines, method)
         description += words.SCALES_DESCRIPTION.format(scales="; ".join(
             words.SCALE_DESCRIPTION.format(left=left, right=right) for left, right in SCALE_LABELS))
-        if scores[2] is None and any(score is not None for score in scores):
+        if scores is not None and scores[2] is None:
             description += words.NO_CONTROLLER_EVIDENCE
     text = layout['text'][:-8] if personal else layout['text']
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}" role="img">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" viewBox="0 0 {WIDTH} {height}" role="img">
 <title>{name} — {code}</title>
 <desc>{html.escape(description)}</desc>
-<rect width="{WIDTH}" height="{HEIGHT}" rx="14" fill="{background}"/>
+<rect width="{WIDTH}" height="{height}" rx="14" fill="{background}"/>
 <svg x="14" y="39.2" width="372" height="{layout['art_height']}" viewBox="{design['view_box']}">{art}</svg>
 <path d="M26 {layout['divider']}H374" stroke="{ink}" stroke-width="2"/>
 {_outline(design['header'] + text, data['glyphs'])}

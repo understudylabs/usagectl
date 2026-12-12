@@ -78,12 +78,13 @@ DRAWINGS = {code: "\n".join(lines) for code, lines in json.loads(
 ).items()}
 
 
-def axes(shares):
-    for index, ((count, total), score, (left, right)) in enumerate(zip(shares, card.percentages(shares), card.SCALE_LABELS)):
-        detail = "" if score is None else words.AXIS_WITH_SAMPLE.format(
-            detail=card.share_detail(index, score), count=count, total=total, sample=words.AXIS_SAMPLES[index])
-        position = None if score is None else card.scale_position(index, score)
-        yield left, right, position, card.axis_result(index, score), detail
+def axes(shares, limits, method):
+    for index, ((count, total), score, (left, right), limit) in enumerate(zip(
+            shares, card.percentages(shares), card.SCALE_LABELS, limits)):
+        sample = "" if score is None else words.AXIS_COUNT.format(count=count, total=total,
+                                                                 sample=words.AXIS_SAMPLES[index])
+        detail = card.share_detail(index, score, limit, method)
+        yield left, right, score, limit, card.axis_verdict(index, score, limit, method), detail, sample
 
 
 def summary(shares, seconds):
@@ -91,35 +92,44 @@ def summary(shares, seconds):
     return words.SESSION_SUMMARY.format(total=shares[1][1], days=HISTORY_DAYS, timing=timing)
 
 
-def plain(code, shares, seconds):
+def plain(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
     name, description = card.TYPES[code]
     title = words.TITLE.format(name=name, code=code, family=card.FAMILIES[code[:2]])
-    lines = [DRAWINGS[code], "", f"  {title}", f"  {description}", ""]
+    lines = [DRAWINGS[code], "", f"  {title}", f"  {description}"]
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
-    end_width = max(len(right) for _, right in card.SCALE_LABELS)
-    for left, right, position, result, detail in axes(shares):
-        bar = list("──────────┼──────────")
-        if position is not None:
-            bar[int(20 * position + .5)] = "●"
-        lines.append(f"  {left:>{label_width}} {''.join(bar)} {right:<{end_width}}  {result}")
+    for left, right, score, limit, verdict, detail, sample in axes(shares, limits, method):
+        lines.extend(("", f"  {verdict}"))
         if detail:
-            lines.append(" " * (label_width + 3) + detail)
+            lines.append("    " + " ".join(detail))
+        bar = list("─" * 21)
+        tick = (limit + 2) // 5
+        dot = None if score is None else (score + 2) // 5
+        bar[tick] = "┼"
+        if dot is not None:
+            bar[dot] = "●"
+        lines.append(f"  {left:>{label_width}} {''.join(bar)} {right}")
+        if dot == tick:
+            lines.append(" " * (label_width + 3 + tick) + "┼")
+        if sample:
+            lines.append(f"    {sample}")
     lines.extend(("", "  " + summary(shares, seconds)))
     body = "\n".join(lines) + "\n"
     digest = sha256(body.encode("utf-8")).hexdigest()[:6]
     return body + words.REPORT_INTEGRITY.format(version=__version__, digest=digest) + "\n"
 
 
-def html(code, shares, seconds):
+def html(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
     name, description = card.TYPES[code]
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
     cards = []
-    for left, right, position, result, detail in axes(shares):
-        dot = "" if position is None else f'<i style="left:{position * 100:g}%"></i>'
-        cards.append(f'<li><strong>{escape(result)}</strong><div class="scale" aria-hidden="true">'
-                     f'<span>{escape(left)}</span><div class="track">{dot}</div><span>{escape(right)}</span>'
-                     f'</div><small>{escape(detail)}</small></li>')
+    for left, right, score, limit, verdict, detail, sample in axes(shares, limits, method):
+        dot = "" if score is None else f'<i style="left:{score}%"></i>'
+        sentence = f'<p>{escape(detail[0])} <span class="reference">{escape(detail[1])}</span></p>' if detail else ""
+        count = f'<small>{escape(sample)}</small>' if sample else ""
+        cards.append(f'<li><strong>{escape(verdict)}</strong>{sentence}<div class="scale" aria-hidden="true">'
+                     f'<span>{escape(left)}</span><div class="track" style="--line:{limit}%">{dot}</div>'
+                     f'<span>{escape(right)}</span></div>{count}</li>')
     return f'''<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -138,11 +148,12 @@ h1{{font-size:clamp(34px,7vw,72px);letter-spacing:-.06em;line-height:1.02;margin
 .description,small,footer{{color:var(--muted-foreground,var(--muted))}} .description{{margin:0 0 22px}}
 ul{{list-style:none;margin:0;padding:0;border-top:1px solid var(--border,var(--rule))}}
 li{{padding:9px 0 10px;border-bottom:1px solid var(--border,var(--rule))}}
-li strong{{font-size:14px}} small{{font-size:12px}}
+li strong{{font-size:14px}} li p{{font-size:13px;margin:2px 0}} small{{font-size:12px}}
+.reference{{display:inline-block}}
 .scale{{display:grid;grid-template-columns:75px 1fr 75px;align-items:center;gap:10px;font:11px ui-monospace,monospace;margin:7px 0 3px}}
 .scale span:last-child{{text-align:right}} .track{{position:relative;height:4px;background:var(--secondary,var(--track));border-radius:4px}}
 .track::before,.track i{{position:absolute;top:50%;transform:translate(-50%,-50%);background:var(--accent-ink,var(--accent))}}
-.track::before{{content:"";left:50%;height:10px;width:1px}} .track i{{height:10px;width:10px;border-radius:50%}}
+.track::before{{content:"";left:var(--line);height:14px;width:1px}} .track i{{height:8px;width:8px;border-radius:50%}}
 footer{{font-size:12px;margin-top:15px}} figure{{margin:0;min-width:0}}
 figure>svg{{display:block;height:auto;width:100%;max-width:400px;margin-inline:auto;box-shadow:0 12px 34px #13191d23;border-radius:14px}}
 @media(max-width:550px){{main{{grid-template-columns:1fr}}figure>svg{{max-width:250px}}}}

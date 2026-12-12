@@ -31,27 +31,50 @@ DRAWING_SNAPSHOTS = {
 
 
 class PersonaReportTest(unittest.TestCase):
-    def test_plain_text_axes_match_the_card_scale_and_show_counts(self):
-        shares = [[22, 40], [11, 40], [10, 29], [25, 40]]
-        scores = card.percentages(shares)
-        code = card.type_for(scores)
-        lines = report.plain(code, shares, 6).splitlines()
-        start = lines.index("") + 4
-        scales = lines[start:start + 8]
-        for index, (bar_line, detail) in enumerate(zip(scales[::2], scales[1::2])):
-            bar = re.search(r"[─┼●]+", bar_line)[0]
+    def test_plain_text_puts_each_verdict_and_raw_share_above_its_linear_scale(self):
+        shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
+        output = report.plain("EPFM", shares, 6, method=card.METHOD)
+        blocks = output.split("\n\n")[2:6]
+        expected = (("More of an Explorer than most developers", "You changed code in 35% of your sessions.", 7, 11),
+                    ("Leaning Pair, close to most developers", "20% of your sessions were a single request handed over.", 4, 5),
+                    ("More of a Free spirit than most developers", "You stepped in during 13% of your multi-message sessions.", 3, 7),
+                    ("Leaning Marathoner, close to most developers", "60% of your sessions ran long.", 12, 11))
+        for index, (block, (verdict, sentence, dot, tick)) in enumerate(zip(blocks, expected)):
+            headline, detail, scale, count = block.splitlines()
+            self.assertEqual(headline.strip(), verdict)
+            self.assertEqual(detail.strip(), f"{sentence} A typical developer: {card.REFERENCE_LINES[index]}%.")
+            bar = re.search(r"[─┼●]+", scale)[0]
             self.assertEqual(len(bar), 21)
-            dot = int(card.scale_position(index, scores[index]) * 20 + .5)
             self.assertEqual(bar[dot], "●")
-            if dot != 10:
-                self.assertEqual(bar[10], "┼")
-            self.assertTrue(bar_line.endswith(card.axis_result(index, scores[index])))
-            right = card.SCALE_LABELS[index][1]
-            self.assertTrue(detail.lstrip().startswith(f"{scores[index]}%"))
-            self.assertIn(f"({right} from {card.REFERENCE_LINES[index]}%)", detail)
-        self.assertTrue(lines[start].endswith("→ Builder"))
-        self.assertEqual(lines[start + 1].strip(), "55% of your sessions built (Builder from 55%) · 22/40 with tool calls")
-        self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", lines[-2])
+            self.assertEqual(bar[tick], "┼")
+            left, right = card.SCALE_LABELS[index]
+            self.assertTrue(scale.strip().startswith(left))
+            self.assertTrue(scale.endswith(right))
+            self.assertTrue(count.strip().startswith(f"{shares[index][0]} of {shares[index][1]} "))
+        self.assertTrue(blocks[0].endswith("14 of 40 sessions with tool calls"))
+        self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", output)
+
+    def test_plain_text_shows_tick_below_dot_when_both_land_in_the_same_cell(self):
+        output = report.plain("BDFM", [[22, 40], [10, 40], [2, 32], [24, 40]], 3, method=card.METHOD)
+        verdict, _, bar, marker, _ = output.split("\n\n")[2].splitlines()
+        self.assertEqual(verdict.strip(), "Leaning Builder, close to most developers")
+        self.assertEqual(bar.index("●"), marker.index("┼"))
+
+    def test_html_uses_raw_positions_and_offers_neutral_wording_for_hand_set_lines(self):
+        shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
+        page = report.html("EPFM", shares, 6, method=card.METHOD)
+        self.assertIn('<strong>More of an Explorer than most developers</strong>'
+                      '<p>You changed code in 35% of your sessions. '
+                      '<span class="reference">A typical developer: 55%.</span></p>', page)
+        self.assertIn('<small>14 of 40 sessions with tool calls</small>', page)
+        self.assertEqual(re.findall(r'--line:(\d+)%;?', page), ["55", "25", "35", "55"])
+        self.assertEqual(re.findall(r'<i style="left:(\d+)%"', page), ["35", "20", "13", "60"])
+        for rendered in (report.html, report.plain):
+            generic = rendered("EPFM", shares, 6, limits=(40, 30, 40, 50))
+            self.assertIn("Leaning Explorer, close to the line", generic)
+            self.assertIn("Pair side of the line", generic)
+            self.assertIn("The line: 40%.", generic)
+            self.assertNotIn("developer", generic)
 
     def test_drawings_match_their_exact_snapshots_and_print_verbatim(self):
         self.assertEqual(set(report.DRAWINGS), set(card.TYPES))
@@ -82,13 +105,14 @@ class PersonaReportTest(unittest.TestCase):
     def test_unmeasured_controller_has_no_percentage_or_dot(self):
         shares = [[9, 20], [20, 20], [0, 0], [13, 20]]
         output = report.plain("EDFM", shares, 3)
-        controller = next(line for line in output.splitlines() if "Controller" in line)
-        self.assertTrue(controller.endswith("not enough to measure"))
-        self.assertIn("──────────┼──────────", controller)
+        controller = output.split("\n\n")[4]
+        self.assertTrue(controller.lstrip().startswith("Not enough to measure."))
+        self.assertIn("───────┼─────────────", controller)
         self.assertNotIn("%", controller)
+        self.assertNotIn("●", controller)
         html = report.html("EDFM", shares, 3)
         self.assertEqual(html.count('<i style="left:'), 3)
-        self.assertIn("not enough to measure", html)
+        self.assertIn("Not enough to measure.", html)
 
     def test_walkthrough_uses_only_made_up_sessions_and_previews_both_editors(self):
         with patch.object(socket, "socket", side_effect=AssertionError("network")), patch.object(

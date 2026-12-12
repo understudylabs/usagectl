@@ -128,8 +128,8 @@ Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
 The report shows the share of sessions on each scale, the cutoff, and the side
 that determines the type. With no multi-message sessions, Controller is
-“not enough to measure”: it has no
-percentage or marker and publishes as null. Published shares are rounded to
+“Not enough to measure.” It has no percentage or dot and publishes as null.
+Published shares are rounded to
 whole percentages in Builder, Delegator, Controller, Marathoner order. You can
 review the scores with `uvx usagectl persona share`.
 
@@ -1120,11 +1120,14 @@ Persona rounds each raw share to the nearest whole percent and compares it with
 its cutoff. Cutoffs are median shares from the reference group, rounded to the
 nearest multiple of five, and are revised as the group grows. The same
 comparison determines the letter and the displayed side.
-The midpoint marks the cutoff, and the dot marks your share. The left half
-spans 0% to the cutoff; the right half spans the cutoff to 100%. A share exactly
-at the cutoff counts toward the right-hand side. The saved result keeps the
-session counts and cutoffs used. The public card uses the same shares, with an
-unmeasurable Controller as null. Start a fresh run after a scoring method change.
+Each scale runs linearly from 0% to 100%. The dot marks your share and the tick
+marks the cutoff, labelled “A typical developer” for this reference group. The
+verdict compares your share with that cutoff, not with 50% of your sessions.
+Within five percentage points of the cutoff, the verdict says “Leaning”. A
+share exactly at the cutoff counts toward the right-hand side. The saved
+result keeps the session counts and cutoffs used. The public card uses the
+same shares, with an unmeasurable Controller as null. Start a fresh run after
+a scoring method change.
 
 
 <details>
