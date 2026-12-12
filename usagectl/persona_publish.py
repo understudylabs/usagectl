@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from . import __version__, persona_copy as words, persona_social as social
+from . import __version__, persona_card as card, persona_copy as words, persona_social as social
 
 RECEIPT_SAVED = words.RECEIPT_SAVED
 PREVIEW_BASE = "https://orchestra-instrument-preview.vercel.app"
@@ -40,12 +40,11 @@ def short_text(value):
     return value
 
 
-def payload(code, source, scores=None, name="", location=""):
+def payload(code, source, scores=None, name="", location="", *, method=card.METHOD):
     # Reuse the fixed instrument, source and score validation of fallback links.
-    social.share_url(code, source, scores)
-    from . import persona_card as card
+    social.share_url(code, source, scores, method=method)
     fields = {"instrument": social.slug(card.TYPES[code][0]), "type": code,
-              "from": social.SOURCES[source], "method": card.METHOD}
+              "from": social.SOURCES[source], "method": method}
     if scores is not None:
         fields["scores"] = scores
     for key, value in (("name", name), ("location", location)):

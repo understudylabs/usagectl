@@ -30,10 +30,10 @@ def slug(instrument):
     return re.sub(r"[^a-z0-9]+", "-", instrument.lower()).strip("-")
 
 
-def share_url(code, source, scores=None):
-    if code not in card.TYPES or source not in SOURCES:
+def share_url(code, source, scores=None, *, method=card.METHOD):
+    if code not in card.TYPES or source not in SOURCES or method not in card.METHOD_LINES:
         raise ValueError(words.UNKNOWN_INSTRUMENT)
-    fields = {"i": slug(card.TYPES[code][0]), "t": code, "from": SOURCES[source], "m": card.METHOD}
+    fields = {"i": slug(card.TYPES[code][0]), "t": code, "from": SOURCES[source], "m": method}
     if scores is not None:
         card.validate_scores(scores)
         fields["s"] = ",".join("null" if n is None else str(n) for n in scores)
@@ -90,13 +90,13 @@ def local_card(code, out):
 
 
 def open_editor(code, source, destination, png_path, out, *, scores=None, image_only=False, share_link=None,
-                linkedin_fallback=False):
+                linkedin_fallback=False, method=card.METHOD):
     text = post_text(code, None if image_only else destination)
     if image_only:
         local_card(code, out)
         out.write(text + "\n" + words.NO_BROWSER + "\n")
         return 0
-    link = share_link or share_url(code, source, scores)
+    link = share_link or share_url(code, source, scores, method=method)
     attach_image = False
     if destination == "x" and sys.platform == "darwin":
         try:

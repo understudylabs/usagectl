@@ -8,11 +8,12 @@ from pathlib import Path
 from . import persona_copy as words
 
 DATA = Path(__file__).parent / "data"
-METHOD = "instrument-local-v3"
+V3_METHOD = "instrument-local-v3"
+METHOD = "instrument-local-v4"
 AXES = (("B", "Builder", "E", "Explorer"), ("D", "Delegator", "P", "Pair"),
         ("C", "Controller", "F", "Free spirit"), ("M", "Marathoner", "S", "Sprinter"))
-# Use rounded reference group medians and revise the cutoffs as the group grows.
-REFERENCE_LINES = (55, 25, 35, 55)
+METHOD_LINES = {V3_METHOD: (55, 25, 35, 55), METHOD: (25, 25, 35, 55)}
+REFERENCE_LINES = METHOD_LINES[METHOD]
 WIDTH, HEIGHT = 400, 590
 PERSONAL_SCORED_HEIGHT = 711
 TYPES = words.INSTRUMENTS
@@ -43,9 +44,9 @@ def percentages(shares):
     return [(200 * count + total) // (2 * total) if total else None for count, total in shares]
 
 
-def type_for(scores):
+def type_for(scores, *, method=METHOD):
     return "".join(axis[0] if score is not None and score >= line else axis[2]
-                   for axis, score, line in zip(AXES, validate_scores(scores), REFERENCE_LINES))
+                   for axis, score, line in zip(AXES, validate_scores(scores), METHOD_LINES[method]))
 
 
 def validate_scores(scores):
@@ -66,7 +67,7 @@ def axis_verdict(index, score, line, method):
         return words.NOT_MEASURABLE
     side = _side(index, score, line)
     near = abs(score - line) <= 5
-    if method == METHOD:
+    if method in METHOD_LINES:
         template = words.AXIS_NEAR_VERDICT if near else words.AXIS_VERDICT
         return template.format(side=side, article="an" if side == "Explorer" else "a")
     template = words.AXIS_NEAR_LINE_VERDICT if near else words.AXIS_LINE_VERDICT
@@ -76,15 +77,21 @@ def axis_verdict(index, score, line, method):
 def share_detail(index, score, line, method, *, counts=None):
     if score is None:
         return ()
-    reference = words.AXIS_TYPICAL if method == METHOD else words.AXIS_LINE
+    reference = words.AXIS_TYPICAL if method in METHOD_LINES else words.AXIS_LINE
     sample = "" if counts is None else words.AXIS_COUNT.format(count=counts[0], total=counts[1])
     share = words.AXIS_SHARES[index].format(percent=score, sample=sample,
                                            tools=words.AXIS_WITH_TOOLS if counts is not None else "")
     return share, reference.format(line=line)
 
 
-def score_lines(scores, *, method=None, lines=REFERENCE_LINES):
+def reference_lines(method):
+    return METHOD_LINES.get(method, REFERENCE_LINES)
+
+
+def score_lines(scores, *, method=None, lines=None):
     validate_scores(scores)
+    if lines is None:
+        lines = reference_lines(method)
     return [words.NOT_MEASURABLE if score is None else
             words.SHARE_LINE.format(verdict=axis_verdict(index, score, line, method),
                                     detail=" ".join(share_detail(index, score, line, method)))
@@ -141,7 +148,7 @@ def _scales(scores, ink, lines, method):
     return "".join(rows)
 
 
-def svg(code, *, scores=None, personal=True, data=None, method=None, lines=REFERENCE_LINES):
+def svg(code, *, scores=None, personal=True, data=None, method=None, lines=None):
     if data is None:
         data = json.loads((DATA / "persona-card-design.json").read_text(encoding="utf-8"))
     name, tagline = TYPES[code]
@@ -158,7 +165,7 @@ def svg(code, *, scores=None, personal=True, data=None, method=None, lines=REFER
     if personal:
         if scores is not None:
             height = PERSONAL_SCORED_HEIGHT
-        footer = _scales(scores, ink, lines, method)
+        footer = _scales(scores, ink, reference_lines(method) if lines is None else lines, method)
         description += words.SCALES_DESCRIPTION.format(scales="; ".join(
             words.SCALE_DESCRIPTION.format(left=left, right=right) for left, right in SCALE_LABELS))
         if scores is not None and scores[2] is None:

@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 from html import escape
 from importlib.resources import files
+from textwrap import wrap
 from time import monotonic
 
 from . import __version__
@@ -90,15 +91,22 @@ def summary(shares, seconds):
     return words.SESSION_SUMMARY.format(total=shares[1][1], days=HISTORY_DAYS, timing=timing)
 
 
-def plain(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
+def _wrapped(text, spaces):
+    indent = " " * spaces
+    return wrap(text, width=78, initial_indent=indent, subsequent_indent=indent)
+
+
+def plain(code, shares, seconds, *, method=None, limits=None):
     name, description = card.TYPES[code]
     title = words.TITLE.format(name=name, code=code, family=card.FAMILIES[code[:2]])
-    lines = [DRAWINGS[code], "", f"  {title}", f"  {description}"]
+    lines = [DRAWINGS[code], "", *_wrapped(title, 2), *_wrapped(description, 2)]
+    if limits is None:
+        limits = card.reference_lines(method)
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
     for left, right, score, limit, verdict, detail in axes(shares, limits, method):
-        lines.extend(("", f"  {verdict}"))
-        if detail:
-            lines.append("    " + " ".join(detail))
+        lines.extend(("", *_wrapped(verdict, 2)))
+        for sentence in detail:
+            lines.extend(_wrapped(sentence, 4))
         bar = list("─" * 21)
         tick = (limit + 2) // 5
         dot = None if score is None else (score + 2) // 5
@@ -108,17 +116,20 @@ def plain(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
         lines.append(f"  {left:>{label_width}} {''.join(bar)} {right}")
         if dot == tick:
             lines.append(" " * (label_width + 3 + tick) + "┼")
-    lines.extend(("", "  " + summary(shares, seconds)))
+    lines.append("")
+    lines.extend(_wrapped(summary(shares, seconds), 2))
     body = "\n".join(lines) + "\n"
     digest = sha256(body.encode("utf-8")).hexdigest()[:6]
     return body + words.REPORT_INTEGRITY.format(version=__version__, digest=digest) + "\n"
 
 
-def html(code, shares, seconds, *, method=None, limits=card.REFERENCE_LINES):
+def html(code, shares, seconds, *, method=None, limits=None):
     name, description = card.TYPES[code]
     family = card.FAMILIES[code[:2]]
     title = words.TITLE.format(name=name, code=code, family=family)
     cards = []
+    if limits is None:
+        limits = card.reference_lines(method)
     for left, right, score, limit, verdict, detail in axes(shares, limits, method):
         dot = "" if score is None else f'<i style="left:{score}%"></i>'
         sentence = f'<p>{escape(detail[0])} <span class="reference">{escape(detail[1])}</span></p>' if detail else ""

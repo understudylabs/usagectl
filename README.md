@@ -872,17 +872,18 @@ Explorer. If no typed session records tool calls, Persona cannot assign an
 instrument.
 
 Persona rounds each raw share to the nearest whole percent and compares it with
-its cutoff. Cutoffs are median shares from the reference group, rounded to the
-nearest multiple of five, and are revised as the group grows. The same
-comparison determines the letter and the displayed side.
+its method's cutoff. The `instrument-local-v3` cutoffs were rounded reference-group
+medians. `instrument-local-v4` sets the Builder cutoff to 25% and keeps the
+other cutoffs at 25%, 35%, and 55%. The same comparison determines the letter
+and the displayed side.
 Each scale runs linearly from 0% to 100%. The dot marks your share and the tick
-marks the cutoff, labelled “A typical developer” for this reference group. The
+marks the cutoff, labelled “A typical developer”. The
 verdict compares your share with that cutoff, not with 50% of your sessions.
 Within five percentage points of the cutoff, the verdict says “Leaning”. A
 share exactly at the cutoff counts toward the right-hand side. The saved
 result keeps the session counts and cutoffs used. The public card uses the
-same shares, with an unmeasurable Controller as null. Start a fresh run after
-a scoring method change.
+same shares, with an unmeasurable Controller as null. Old reports and cards
+keep their original method; start a fresh run to use the current one.
 
 
 <details>

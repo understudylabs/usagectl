@@ -29,8 +29,14 @@ class LinksTest(unittest.TestCase):
                 self.assertEqual((url.scheme, url.netloc), ("https", "instruments.orchestra.ai"))
                 self.assertEqual(url.path, "/c")
                 self.assertEqual(parse_qs(url.query), {"i": [social.slug(instrument)],
-                                                      "t": [code], "from": [expected], "m": ["instrument-local-v3"]})
+                                                      "t": [code], "from": [expected], "m": ["instrument-local-v4"]})
                 self.assertEqual(url.fragment, "")
+
+    def test_public_link_keeps_an_explicit_v3_method(self):
+        url = social.share_url("EPFM", "codex", [34, 21, 13, 60], method=card.V3_METHOD)
+        self.assertEqual(parse_qs(urlsplit(url).query)["m"], ["instrument-local-v3"])
+        with self.assertRaises(ValueError):
+            social.share_url("EPFM", "codex", method="unknown")
 
     def test_scores_are_optional_and_strict(self):
         self.assertEqual(parse_qs(urlsplit(social.share_url("BPCM", "local", [0, 100, 35, 8])).query)["s"],

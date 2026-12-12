@@ -33,7 +33,7 @@ DRAWING_SNAPSHOTS = {
 class PersonaReportTest(unittest.TestCase):
     def test_plain_text_puts_each_verdict_and_raw_share_above_its_linear_scale(self):
         shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
-        output = report.plain("EPFM", shares, 6, method=card.METHOD)
+        output = report.plain("EPFM", shares, 6, method=card.V3_METHOD)
         blocks = output.split("\n\n")[2:6]
         expected = (
             ("More of an Explorer than most developers", "You changed code in 35% of your sessions with tools (14 of 40).", 7, 11),
@@ -42,9 +42,10 @@ class PersonaReportTest(unittest.TestCase):
             ("Leaning Marathoner, close to most developers", "60% of your sessions ran long (24 of 40).", 12, 11),
         )
         for index, (block, (verdict, sentence, dot, tick)) in enumerate(zip(blocks, expected)):
-            headline, detail, scale = block.splitlines()
+            headline, detail, comparison, scale = block.splitlines()
             self.assertEqual(headline.strip(), verdict)
-            self.assertEqual(detail.strip(), f"{sentence} A typical developer: {card.REFERENCE_LINES[index]}%.")
+            self.assertEqual(detail, f"    {sentence}")
+            self.assertEqual(comparison, f"    A typical developer: {card.METHOD_LINES[card.V3_METHOD][index]}%.")
             bar = re.search(r"[─┼●]+", scale)[0]
             self.assertEqual(len(bar), 21)
             self.assertEqual(bar[dot], "●")
@@ -55,14 +56,28 @@ class PersonaReportTest(unittest.TestCase):
         self.assertIn("40 sessions you typed in, last 90 days, scored on this laptop in 6 s.", output)
 
     def test_plain_text_shows_tick_below_dot_when_both_land_in_the_same_cell(self):
-        output = report.plain("BDFM", [[22, 40], [10, 40], [2, 32], [24, 40]], 3, method=card.METHOD)
-        verdict, _, bar, marker = output.split("\n\n")[2].splitlines()
+        output = report.plain("BDFM", [[10, 40], [10, 40], [2, 32], [24, 40]], 3, method=card.METHOD)
+        verdict, _, comparison, bar, marker = output.split("\n\n")[2].splitlines()
         self.assertEqual(verdict.strip(), "Leaning Builder, close to most developers")
+        self.assertEqual(comparison, "    A typical developer: 25%.")
+        self.assertEqual(re.search(r"[─●]+", bar)[0].index("●"), 5)
         self.assertEqual(bar.index("●"), marker.index("┼"))
+
+    def test_plain_text_fits_in_78_columns_for_every_instrument_with_large_counts(self):
+        for code in card.TYPES:
+            for method, limits in card.METHOD_LINES.items():
+                with self.subTest(code=code, method=method):
+                    total = 999_999_999
+                    shares = [[total if letter == axis[0] else (limit - 1) * total // 100, total]
+                              for letter, axis, limit in zip(code, card.AXES, limits)]
+                    self.assertEqual(card.type_for(card.percentages(shares), method=method), code)
+                    output = report.plain(code, shares, 99_999, method=method)
+                    self.assertTrue(all(len(line) <= 78 for line in output.splitlines()), output)
+                    self.assertEqual(" ".join(output.split()).count("of 999999999)"), 4)
 
     def test_html_uses_raw_positions_and_offers_neutral_wording_for_hand_set_lines(self):
         shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
-        page = report.html("EPFM", shares, 6, method=card.METHOD)
+        page = report.html("EPFM", shares, 6, method=card.V3_METHOD)
         self.assertIn('<strong>More of an Explorer than most developers</strong>'
                       '<p>You changed code in 35% of your sessions with tools (14 of 40). '
                       '<span class="reference">A typical developer: 55%.</span></p>', page)
@@ -73,6 +88,10 @@ class PersonaReportTest(unittest.TestCase):
         self.assertNotIn("<small>", page)
         self.assertEqual(re.findall(r'--line:(\d+)%;?', page), ["55", "25", "35", "55"])
         self.assertEqual(re.findall(r'<i style="left:(\d+)%"', page), ["35", "20", "13", "60"])
+        current = report.html("BPFM", shares, 6, method=card.METHOD)
+        self.assertIn('<strong>More of a Builder than most developers</strong>', current)
+        self.assertEqual(re.findall(r'--line:(\d+)%;?', current), ["25", "25", "35", "55"])
+        self.assertEqual(re.findall(r'<i style="left:(\d+)%"', current), ["35", "20", "13", "60"])
         for rendered in (report.html, report.plain):
             generic = rendered("EPFM", shares, 6, limits=(40, 30, 40, 50))
             self.assertIn("Leaning Explorer, close to the line", generic)
@@ -140,10 +159,10 @@ class PersonaReportTest(unittest.TestCase):
         self.assertNotIn("→", progress)
         self.assertNotIn(words.PUBLISH_QUESTION, before)
         self.assertIn(words.PUBLISH_QUESTION, after)
-        self.assertIn("You're the Flute (EPFM). Publish your card?", after)
+        self.assertIn("You're the Bass Guitar (BPFM). Publish your card?", after)
         share_texts = [line for line in output.splitlines() if line.startswith("I'm the ")]
-        self.assertEqual(share_texts, [social.post_text("EPFM") + " via @orchestradotai #whatinstrumentareyou",
-                                       social.post_text("EPFM") + " #whatinstrumentareyou"])
+        self.assertEqual(share_texts, [social.post_text("BPFM") + " via @orchestradotai #whatinstrumentareyou",
+                                       social.post_text("BPFM") + " #whatinstrumentareyou"])
         self.assertIn(words.LINKEDIN_TAG_NOTE, output)
         self.assertIn('"name": "Avery Example"', output)
         self.assertNotIn("delete_token", output)

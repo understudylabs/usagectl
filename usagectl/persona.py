@@ -172,8 +172,9 @@ def _card_result(location):
             raise ValueError(words.OLD_RESULT)
         raise ValueError(words.NO_RESULT)
     result = _load(path)
-    if (not isinstance(result, dict) or result.get("method") != card.METHOD
-            or result.get("lines") != list(card.REFERENCE_LINES)):
+    method = result.get("method") if isinstance(result, dict) else None
+    if (not isinstance(method, str) or method not in card.METHOD_LINES
+            or result.get("lines") != list(card.METHOD_LINES[method])):
         raise ValueError(words.OLD_RESULT)
     shares = result.get("shares")
     if (not isinstance(shares, list) or len(shares) != len(card.AXES)
@@ -185,7 +186,7 @@ def _card_result(location):
             or shares[2][1] > total):
         raise ValueError(words.INVALID_COUNTS)
     scores = card.percentages(shares)
-    code = card.type_for(scores)
+    code = card.type_for(scores, method=method)
     if code != result.get("type"):
         raise ValueError(words.INVALID_TYPE)
     seconds = result.get("seconds")
@@ -224,7 +225,7 @@ def _publish_card(location, args, out, err, stdin):
     # Import the network client only for an explicit publish action.
     from . import persona_publish as publisher
     code, scores, result = _card_result(location)
-    fields = publisher.payload(code, args.source, scores, args.name, args.location)
+    fields = publisher.payload(code, args.source, scores, args.name, args.location, method=result["method"])
     if "midturn" in result:
         midturn = result["midturn"]
         if midturn is not None and (type(midturn) is not int or not 0 <= midturn <= 100):
@@ -326,7 +327,7 @@ def _unpublish(home, identifier, out):
 
 
 def _post(location, args, out):
-    code, scores, _ = _card_result(location)
+    code, scores, result = _card_result(location)
     link = None
     if args.published and not args.image_only:
         from . import persona_publish as publisher
@@ -334,11 +335,11 @@ def _post(location, args, out):
         link, _ = publisher.publication_address(receipt)
         fields = receipt["card"]
         if (fields["type"] != code or fields["from"] != social.SOURCES[args.source]
-                or fields.get("scores") != scores):
+                or fields.get("scores") != scores or fields.get("method") != result["method"]):
             raise ValueError(words.DIFFERENT_CARD)
     return social.open_editor(code, args.source, args.destination, location / "card.png", out,
                               scores=scores, image_only=args.image_only, share_link=link,
-                              linkedin_fallback=getattr(args, "linkedin_fallback", False))
+                              linkedin_fallback=getattr(args, "linkedin_fallback", False), method=result["method"])
 
 
 def _terminal_followup(location, out, err, stdin):

@@ -12,7 +12,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from tests.test_persona import NOW, Terminal, write_sessions
-from usagectl import __version__, cli, persona, persona_copy as words, persona_publish as publisher, persona_social as social
+from usagectl import __version__, cli, persona, persona_card as card, persona_copy as words
+from usagectl import persona_publish as publisher, persona_social as social
 
 
 class PublishTest(unittest.TestCase):
@@ -53,7 +54,7 @@ class PublishTest(unittest.TestCase):
     def test_payload_is_only_approved_public_fields(self):
         self.assertEqual(publisher.payload("BPCS", "claude", name="  QA\x00 Name  ", location=" Paris "),
                          {"instrument": "violin", "type": "BPCS", "from": "claude-code",
-                          "method": "instrument-local-v3", "name": "QA Name", "location": "Paris"})
+                          "method": "instrument-local-v4", "name": "QA Name", "location": "Paris"})
         self.assertEqual(publisher.payload("BPCM", "codex", [0, 100, 35, 8])["scores"], [0, 100, 35, 8])
         for value in ("x" * 41, "https://example.com", "www.example.com", "example.com", "<b>Alice</b>"):
             with self.assertRaises(ValueError):
@@ -68,7 +69,7 @@ class PublishTest(unittest.TestCase):
             fields, consumed = json.JSONDecoder().raw_decode(preview, preview.index("{"))
             self.assertEqual(fields,
                              {"instrument": "violin", "type": "BPCS", "from": "terminal",
-                              "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "name": "QA", "midturn": 100})
+                              "method": "instrument-local-v4", "scores": [100, 0, 100, 0], "name": "QA", "midturn": 100})
             self.assertIn("sent to https://instruments.orchestra.ai:", preview)
             self.assertEqual(preview[consumed:].strip(),
                              "Stepped in or typed while the agent worked: 100% of multi-message sessions "
@@ -95,7 +96,7 @@ class PublishTest(unittest.TestCase):
         self.assertRegex(token, r"^[A-Za-z0-9._~-]{43,128}$")
         self.assertRegex(body.pop("request_id"), r"^[A-Za-z0-9_-]{22,64}$")
         self.assertEqual(body, {"instrument": "violin", "type": "BPCS", "from": "terminal",
-                                "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "midturn": 100})
+                                "method": "instrument-local-v4", "scores": [100, 0, 100, 0], "midturn": 100})
         self.assertNotIn(token, output + error)
         path = self.home / ".usagectl-persona/published/tavok.json"
         self.assertEqual(json.loads(path.read_text())["delete_token"], token)
@@ -288,6 +289,37 @@ class PublishTest(unittest.TestCase):
             status, out, err = self.command("persona", "publish", *action)
             self.assertEqual((status, out), (1, ""))
             self.assertIn("type does not match its scores", err)
+        opener.assert_not_called()
+
+    @patch.object(social, "open_editor", return_value=0)
+    @patch.object(publisher, "build_opener")
+    def test_saved_v3_card_keeps_its_type_lines_and_method(self, opener, editor):
+        path = self.home / ".usagectl-persona/local/card.json"
+        saved = json.loads(path.read_text())
+        saved.update(method=card.V3_METHOD, lines=[55, 25, 35, 55], type="EPCS")
+        saved["shares"][0] = [7, 20]
+        path.write_text(json.dumps(saved))
+
+        status, output, error = self.command("persona", "finish")
+        self.assertEqual((status, error), (0, ""))
+        self.assertIn("EPCS", output)
+        self.assertIn("More of an Explorer than most developers", output)
+        self.assertIn("A typical developer: 55%.", output)
+
+        html = self.home / "report.html"
+        self.assertEqual(self.command("persona", "report", "--html", str(html))[0], 0)
+        self.assertIn("--line:55%", html.read_text())
+
+        status, preview, error = self.command("persona", "publish", "--preview")
+        self.assertEqual((status, error), (0, ""))
+        fields, _ = json.JSONDecoder().raw_decode(preview[preview.index("{"):])
+        self.assertEqual((fields["type"], fields["method"], fields["scores"]), ("EPCS", card.V3_METHOD, [35, 0, 100, 0]))
+        self.assertEqual(self.command("persona", "post", "--to", "x")[0], 0)
+        self.assertEqual(editor.call_args.kwargs["method"], card.V3_METHOD)
+
+        saved["lines"] = list(card.REFERENCE_LINES)
+        path.write_text(json.dumps(saved))
+        self.assertEqual(self.command("persona", "finish")[0], 1)
         opener.assert_not_called()
 
     @patch.object(publisher, "build_opener")
