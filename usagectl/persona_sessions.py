@@ -6,8 +6,6 @@ import os
 import re
 import shlex
 from collections import Counter, deque
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from . import persona_cache, persona_links as links
@@ -852,6 +850,10 @@ def _parse_files(candidates, home, now, reader, workers):
     if workers <= 1 or len(candidates) <= 1:
         origins = Origins(str(home), orca_db="")
         return [_parse(job, origins, now, reader) for job in candidates]
+    try:
+        from concurrent.futures.process import BrokenProcessPool, ProcessPoolExecutor
+    except ImportError:
+        return _parse_files(candidates, home, now, reader, 1)
     order = sorted(range(len(candidates)), key=lambda index: -candidates[index][3])
     results = [None] * len(order)
     try:

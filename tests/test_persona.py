@@ -323,6 +323,8 @@ class PersonaTest(unittest.TestCase):
 
         original = collect(workers=1)
         self.assertEqual(collect(workers=2, cache_path=cache), original)
+        with patch.dict(sys.modules, {"concurrent.futures.process": None}):
+            self.assertEqual(collect(workers=2), original)
         self.assertNotIn(UNTRUSTED.encode(), cache.read_bytes())
         self.assertNotIn(b"build a synthetic color picker", cache.read_bytes())
         if os.name == "posix":
