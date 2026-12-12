@@ -18,15 +18,14 @@ import textwrap
 import threading
 import time
 
-from . import __version__, attribution, reports, statusline, traces, usage
+from . import __version__, attribution, persona_copy, reports, statusline, traces, usage
 
 DESCRIPTION = ("Usage, cost and where the spend comes from, for coding agents. Reads the traces of "
                "Claude Code, Codex, opencode, pi, Gemini CLI, Antigravity, Amp, Copilot CLI, Droid, "
                "Codebuff, Cline, Hermes Agent, Goose, OpenClaw, Kilo Code, Kimi CLI, Qwen Code, Grok "
                "Build, ZCode, DeepSeek Harness, Roo Code, OpenHands and Zed on this machine, plus "
                "OpenTelemetry usage sent to `usagectl otel`. $ are API-equivalent list prices, "
-               "a proxy for plan quota. Reports use token counts and metadata; only Persona reads typed "
-               "messages, after consent. No outbound requests or telemetry from usagectl.")
+               "a proxy for plan quota. " + persona_copy.PRIVACY_HELP)
 
 
 # Where each harness's traces are read (the variable replaces the default).
@@ -341,7 +340,7 @@ def quick_help():
         "  cache       prompt-cache hit rate, tokens, $ and $ saved, per day or session",
         "  compare     before vs after, biggest move first",
         "  prs         cost per pull request, build vs coordination (--stats over time)",
-        "  persona     coding instrument; reads typed messages only after consent",
+        persona_copy.QUICK_HELP,
         "  statusline  one-line cache advisor for Claude Code's status line",
         "  otel        local OTLP receiver or collector file import",
         "",
@@ -472,7 +471,7 @@ def main(argv=None, now=None, out=None, err=None, env=None, stdin=None):
         try:
             return persona.run(args, now, out, err, env, sys.stdin if stdin is None else stdin)
         except KeyboardInterrupt:
-            err.write("\nInterrupted.\n")
+            err.write("\n" + persona_copy.INTERRUPTED + "\n")
             return 130
     if args.json and args.csv:
         parser.error("--json and --csv: give one")

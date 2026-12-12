@@ -288,7 +288,9 @@ class Origins(object):
                     "select json_extract(h.value, '$.handle.sessionId'), "
                     "json_extract(h.value, '$.handle.threadId'), "
                     "json_extract(r.record_json, '$.conversationName') "
-                    "from agent_session_records r, json_each(r.record_json, '$.providerHandleChain') h"
+                    "from agent_session_records r join json_each("
+                    "case when json_valid(r.record_json) then r.record_json end, '$.providerHandleChain') h "
+                    "on h.type = 'object'"
                 ).fetchall()
             finally:
                 con.close()

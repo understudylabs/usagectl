@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import struct
 import subprocess
@@ -12,14 +13,19 @@ import sys
 import tempfile
 import unittest
 import zlib
+from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import NormalDist
 from unittest.mock import patch
 from xml.etree import ElementTree
 
 from usagectl import cli, persona
 from usagectl import persona_card as card
+from usagectl import persona_copy as words
+from usagectl import persona_publish as publisher
 from usagectl import persona_sessions as sessions
+from usagectl import persona_social as social
 
 NOW = datetime(2026, 7, 1, 12, tzinfo=timezone.utc).timestamp()
 UNTRUSTED = "This synthetic session phrase must stay on the device."
@@ -83,9 +89,9 @@ class PersonaTest(unittest.TestCase):
         self.env = {"HOME": str(self.home)}
         self.location = self.home / ".usagectl-persona/claude"
 
-    def command(self, *action, stdin="", terminal=False, agent=None, now=NOW):
+    def command(self, *action, stdin="", terminal=False, agent=None, now=NOW, live=False):
         stream = Terminal(stdin) if terminal else io.StringIO(stdin)
-        out, err = io.StringIO(), io.StringIO()
+        out, err = io.StringIO(), Terminal() if live else io.StringIO()
         with patch.object(socket, "socket", side_effect=AssertionError("Persona opened a socket")):
             status = cli.main(["persona", *(["--agent", agent] if agent else []), *action], env=self.env,
                               now=now, stdin=stream, out=out, err=err)
@@ -94,25 +100,20 @@ class PersonaTest(unittest.TestCase):
     def notice(self, agent="claude"):
         status, output, errors = self.command("notice", agent=agent)
         self.assertEqual((status, errors), (0, ""))
-        return re.search(r"Consent code: (\w+)", output)[1], output
+        return output
 
-    def test_legacy_consent_and_runs_require_a_fresh_notice(self):
+    def test_scan_ignores_legacy_consent_without_reading_it(self):
         self.location.mkdir(parents=True, mode=0o700)
         self.location.parent.chmod(0o700)
-        (self.location / "consent.json").write_text(json.dumps({"protocol": 3, "code": "old-code"}))
+        obsolete = self.location / "consent.json"
+        obsolete.write_bytes(b"not valid JSON")
         (self.location / "run.json").write_text(json.dumps({"protocol": 3, "summaries": []}))
-        with patch.object(sessions, "collect") as collect:
-            for args in (("begin", "old-code"), ("finish",)):
-                status, out, err = self.command(*args, agent="claude")
-                self.assertEqual((status, out), (1, ""))
-                self.assertIn("Start again with a fresh notice", err)
-            collect.assert_not_called()
-        code, _ = self.notice()
         write_sessions(self.home, 20)
-        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        self.assertEqual(self.command(agent="claude")[0], 0)
         self.assertFalse((self.location / "run.json").exists())
+        self.assertEqual(obsolete.read_bytes(), b"not valid JSON")
 
-    def test_declining_a_scan_removes_legacy_runs_from_every_host(self):
+    def test_cleaning_legacy_runs_from_every_host_preserves_other_files(self):
         root = self.location.parent
         legacy = []
         preserved = {}
@@ -130,11 +131,7 @@ class PersonaTest(unittest.TestCase):
         for path in legacy:
             path.write_text(json.dumps({"summaries": [UNTRUSTED]}))
 
-        with patch.object(sessions, "collect") as collect:
-            status, out, err = self.command(stdin="no\n", terminal=True)
-            self.assertEqual((status, out), (1, ""))
-            self.assertIn("No logs read", err)
-            collect.assert_not_called()
+        persona._remove_legacy_runs(root)
         for path in legacy:
             self.assertFalse(path.exists())
         for path, content in preserved.items():
@@ -150,68 +147,71 @@ class PersonaTest(unittest.TestCase):
         for linked in (root, self.location):
             with self.subTest(folder=linked.name):
                 linked.symlink_to(outside, target_is_directory=True)
-                self.assertEqual(self.command(stdin="no\n", terminal=True)[0], 1)
+                persona._remove_legacy_runs(root)
                 self.assertEqual(target.read_text(), "synthetic data")
                 self.assertFalse((root / "local").exists())
                 linked.unlink()
                 root.mkdir(exist_ok=True)
 
-    def test_notice_and_declines_do_not_read_sessions(self):
-        with patch.object(sessions, "collect") as collect:
+    def test_notice_does_not_read_sessions_or_write_state(self):
+        with patch.object(sessions, "collect") as collect, patch.object(persona, "_load") as load:
             for host in ("claude", "codex"):
-                _, notice = self.notice(host)
+                notice = self.notice(host)
                 self.assertIn("Claude Code and Codex messages, tool activity and session metadata", notice)
                 self.assertIn("score every typed session", notice)
                 self.assertIn("no session text to a model or to Orchestra", notice)
-                self.assertIn("its provider sees those results", notice)
+                self.assertIn("its provider can see that result", notice)
                 self.assertIn(f"~/.usagectl-persona/{host}/", notice)
                 self.assertNotIn("excerpts", notice)
-            self.assertEqual(self.command(stdin="no\n", terminal=True)[0], 1)
-            self.assertEqual(self.command(stdin="yes\n")[0], 1)
+            self.assertNotIn(words.NOTICE_CHAT, self.notice(None))
             collect.assert_not_called()
+            load.assert_not_called()
+        self.assertFalse(self.location.parent.exists())
 
-    def test_consent_is_one_time_and_bound_to_the_disclosed_folders(self):
+    def test_immediate_scan_reports_each_step_without_prompting_when_piped(self):
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        with patch.object(sessions, "collect") as collect:
-            wrong = self.command("begin", "wrong", agent="claude")
-            self.assertEqual(wrong[:2], (1, ""))
-            self.assertIn("Consent expired, did not match", wrong[2])
-            self.assertEqual(self.command("begin", "café", agent="claude"), wrong)
-            self.assertEqual(self.command("begin", code, agent="claude", now=NOW + 601)[0], 1)
-            with patch.dict(self.env, CODEX_HOME=str(self.home / "another-codex")):
-                self.assertIn("log folders changed", self.command("begin", code, agent="claude")[2])
-            collect.assert_not_called()
-        status, output, err = self.command("begin", code, agent="claude")
-        self.assertEqual((status, err), (0, ""))
-        self.assertIn("PNG:", output)
-        with patch.object(sessions, "collect") as collect:
-            self.assertIn("No fresh consent code", self.command("begin", code, agent="claude")[2])
-            collect.assert_not_called()
+        for host in (None, "claude", "codex"):
+            status, output, err = self.command(agent=host, stdin="Publish anonymously\nPublish\n")
+            self.assertEqual(status, 0)
+            self.assertIn("PNG:", output)
+            self.assertNotIn("\r", err)
+            lines = err.splitlines()
+            self.assertRegex(lines[0], re.escape(f"{words.READ_STEP:<34}") + r"20 logs \(\d+ s\)$")
+            self.assertEqual(lines[1:], [f"{question:<34}✓" for question in words.AXIS_STEPS])
+            self.assertFalse((self.location.parent / (host or "local") / "consent.json").exists())
+
+    def test_terminal_progress_uses_a_single_live_bar_and_five_completed_lines(self):
+        write_sessions(self.home, 20)
+        status, _, err = self.command(agent="claude", live=True)
+        self.assertEqual(status, 0)
+        self.assertRegex(err, r"\[--------------------\] 0/20 log files")
+        self.assertRegex(err, r"\[####################\] 20/20 log files")
+        self.assertEqual(err.count("\n"), 5)
+        self.assertIn("\r", err)
+        completed = [line.rsplit("\r", 1)[-1].rstrip() for line in err.split("\n")[:-1]]
+        self.assertEqual(completed[1:], [f"{question:<34}✓" for question in words.AXIS_STEPS])
 
     def test_twenty_typed_sessions_are_required(self):
         write_sessions(self.home, 19)
-        code, _ = self.notice()
-        status, out, err = self.command("begin", code, agent="claude")
+        status, out, err = self.command(agent="claude")
         self.assertEqual((status, out), (1, ""))
         self.assertIn("Only 19 typed sessions found; need at least 20", err)
         self.assertFalse((self.location / "card.json").exists())
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        self.assertEqual(self.command("begin", code, agent="claude")[0], 0)
+        self.assertEqual(self.command(agent="claude")[0], 0)
 
     def test_every_typed_session_scores_the_same_in_all_three_hosts(self):
         write_sessions(self.home, 180)
         outputs, results = [], []
         with patch.object(persona.subprocess, "Popen", side_effect=AssertionError("Unexpected window")):
-            for host in ("claude", "codex", "local"):
-                if host == "local":
-                    status, out, _ = self.command(stdin="yes\nno\nskip\n", terminal=True)
-                else:
-                    code, _ = self.notice(host)
-                    status, out, _ = self.command("begin", code, agent=host)
+            for host, seconds in (("claude", 6), ("codex", 1), ("local", 3)):
+                with patch.object(persona.report, "monotonic", side_effect=(0, seconds)):
+                    if host == "local":
+                        status, out, err = self.command(stdin="Don't publish\n", terminal=True)
+                    else:
+                        status, out, err = self.command(agent=host)
                 self.assertEqual(status, 0)
-                self.assertEqual(len(out.splitlines()), 6)
+                self.assertIn(f"180 logs ({seconds} s)", err.splitlines()[0])
                 self.assertNotIn(UNTRUSTED, out)
                 self.assertRegex(out, rf"PNG: ~/\.usagectl-persona/{host}/card\.png\n$")
                 location = self.location.parent / host
@@ -222,16 +222,20 @@ class PersonaTest(unittest.TestCase):
                 if os.name == "posix":
                     self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
                 results.append(json.loads(saved.read_text()))
-                outputs.append(out.splitlines()[:5])
-        self.assertEqual(outputs, [["The Violin · BPCS · Strings", "Builder 100%", "Pair 100%",
-                                    "Controller 100%", "Sprinter 100%"]] * 3)
+                outputs.append(out[:out.index("PNG: ")].encode("utf-8"))
+        self.assertEqual(outputs, [outputs[0]] * 3)
+        for text in ("The Violin · BPCS · Strings", "You changed code in 100% of your sessions with tools (180 of 180).",
+                     "0% of your sessions were a single request handed over (0 of 180).",
+                     "You stepped in during 100% of your multi-message sessions (180 of 180).",
+                     "0% of your sessions ran long (0 of 180)."):
+            self.assertIn(text.encode("utf-8"), outputs[0])
+        self.assertRegex(outputs[0], rb"\npersona \S+ .+ report [0-9a-f]{6}\n\Z")
         self.assertEqual(results, [{"method": card.METHOD, "type": "BPCS", "lines": list(card.REFERENCE_LINES),
                                     "shares": [[180, 180], [0, 180], [180, 180], [0, 180]], "midturn": 100}] * 3)
 
     def test_finish_restores_the_png_without_rescanning(self):
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        status, output, _ = self.command("begin", code, agent="claude")
+        status, output, _ = self.command(agent="claude")
         self.assertEqual(status, 0)
         png = self.location / "card.png"
         png.unlink()
@@ -242,22 +246,83 @@ class PersonaTest(unittest.TestCase):
         self.assertFalse(png.is_symlink())
         self.assertEqual(png.read_bytes(), card.png("BPCS"))
 
+    def test_html_report_uses_saved_scores_and_embeds_the_card_without_remote_assets(self):
+        write_sessions(self.home, 20)
+        self.assertEqual(self.command(agent="claude")[0], 0)
+        path = self.home / "my report.html"
+        with patch.object(sessions, "collect", side_effect=AssertionError("report rescanned the logs")):
+            self.assertEqual(self.command("report", "--html", str(path), agent="claude"), (0, f"HTML: {path}\n", ""))
+        page = path.read_text(encoding="utf-8")
+        self.assertIn("<h1>The Violin</h1>", page)
+        self.assertIn("You changed code in 100% of your sessions with tools (20 of 20).", page)
+        self.assertIn("A typical developer: 55%.", page)
+        self.assertIn("<footer>20 sessions you typed in, last 90 days, scored on this laptop.</footer>", page)
+        self.assertIn("<figure><svg", page)
+        self.assertEqual(page.count('class="track population"'), 4)
+        self.assertIn("default-src 'none'", page)
+        self.assertNotRegex(page, r"<(?:script|link|img|iframe)\b")
+        self.assertNotIn(UNTRUSTED, page)
+        self.assertLess(len(page.encode("utf-8")), 512 * 1024)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_terminal_publish_choice_previews_then_opens_editor_directly(self):
+        write_sessions(self.home, 20)
+        url = social.SHARE_BASE + "/test1"
+
+        def published(fields, pending):
+            return {"id": "test1", "url": url, "card": fields, "delete_token": pending["delete_token"]}
+
+        with patch.object(publisher, "publish", side_effect=published) as send, patch.object(
+                social, "open_editor", return_value=0) as editor:
+            status, output, err = self.command(stdin="Publish with my name\nAvery Example\nPublish\nPost on LinkedIn\n",
+                                               terminal=True)
+        self.assertEqual(status, 0)
+        for sentence in ("You're the Violin (BPCS). Publish your card?", words.PUBLISH_NOTE, words.PROFILE_QUESTION,
+                         words.CONFIRM_QUESTION, words.POST_QUESTION):
+            self.assertEqual(err.count(sentence), 1)
+        for option in (*words.PUBLISH_OPTIONS, *words.CONFIRM_OPTIONS, *words.POST_OPTIONS):
+            self.assertIn(option, err)
+        sent, _ = send.call_args.args
+        preview, _ = json.JSONDecoder().raw_decode(output[output.index("{"):])
+        self.assertEqual(preview, sent)
+        self.assertEqual(sent["name"], "Avery Example")
+        self.assertNotIn("location", sent)
+        self.assertIn("Published card: " + url, output)
+        editor.assert_called_once()
+        self.assertEqual(editor.call_args.args[2], "linkedin")
+        self.assertEqual(editor.call_args.kwargs["share_link"], url)
+
+    def test_declining_or_cancelling_publication_does_not_send_or_open_editor(self):
+        write_sessions(self.home, 20)
+        with patch.object(publisher, "publish") as send, patch.object(social, "open_editor") as editor:
+            for reply in ("Don't publish\n", "Publish anonymously\nCancel\n"):
+                status, out, err = self.command(stdin=reply, terminal=True)
+                self.assertEqual(status, 0)
+                self.assertNotIn(words.POST_QUESTION, err)
+                self.assertNotIn("Published card:", out)
+                if "Cancel" in reply:
+                    self.assertIn(words.CONFIRM_QUESTION, err)
+                    self.assertNotIn('"name"', out)
+            send.assert_not_called()
+            editor.assert_not_called()
+
     @unittest.skipIf(os.name == "nt", "requires POSIX file locks")
-    def test_busy_run_does_not_consume_consent(self):
-        code, _ = self.notice()
-        with persona._run_lock(self.location):
-            self.assertIn(persona.BUSY, self.command("begin", code, agent="claude")[2])
-            self.assertIn(persona.BUSY, self.command("finish", agent="claude")[2])
-        self.assertTrue((self.location / "consent.json").exists())
+    def test_busy_run_does_not_read_logs(self):
+        with persona._run_lock(self.location), patch.object(sessions, "collect") as collect:
+            self.assertIn(words.BUSY, self.command(agent="claude")[2])
+            self.assertIn(words.BUSY, self.command("finish", agent="claude")[2])
+            collect.assert_not_called()
 
     def test_no_controller_score_when_no_session_has_several_messages(self):
         rows = [{"turns": 1, "active_seconds": 30, "interrupts": 0, "redirected": False,
                  "files": {"code": 1}, "tools": {"edit": 1}, "commands": {}}] * 20
         with patch.object(sessions, "collect", return_value=(rows, {})):
-            code, _ = self.notice()
-            status, out, _ = self.command("begin", code, agent="claude")
+            status, out, _ = self.command(agent="claude")
         self.assertEqual(status, 0)
-        self.assertIn("Controller: not enough to measure", out)
+        controller = next(block for block in out.split("\n\n") if words.NOT_MEASURABLE in block)
+        self.assertIn("─────────────────────", controller)
+        self.assertNotIn("●", controller)
         self.assertEqual(json.loads((self.location / "card.json").read_text())["shares"][2], [0, 0])
         axis = scale_rows((self.location / "card.svg").read_text())[2]
         self.assertIsNone(axis.find(f"{SVG_NS}circle"))
@@ -265,11 +330,10 @@ class PersonaTest(unittest.TestCase):
 
     def test_share_reads_the_same_saved_scores_after_confirmation(self):
         write_sessions(self.home, 20)
-        code, _ = self.notice()
-        _, output, _ = self.command("begin", code, agent="claude")
+        self.assertEqual(self.command(agent="claude")[0], 0)
         self.assertEqual(self.command("share", "--from", "claude", stdin="no\n", terminal=True)[1], "")
         self.assertEqual(self.command("share", "--from", "claude", stdin="yes\n", terminal=True)[1],
-                         "\n".join(output.splitlines()[1:5]) + "\n")
+                         "\n".join(card.score_lines([100, 0, 100, 0], method=card.METHOD)) + "\n")
 
     def test_automation_does_not_crowd_out_human_typing(self):
         write_sessions(self.home, 20)
@@ -311,6 +375,203 @@ class PersonaTest(unittest.TestCase):
         rows, stats = sessions.collect(self.home, self.env, NOW)
         self.assertEqual((len(rows), stats["repeated_template"]), (4, 5))
 
+    def test_cache_matches_serial_and_parallel_after_updates_and_deletion(self):
+        write_sessions(self.home, 20)
+        root = self.location.parent
+        root.mkdir(mode=0o700)
+        cache = root / "summaries.cache"
+
+        def collect(**options):
+            return sessions.collect(self.home, self.env, NOW, **options)
+
+        original = collect(workers=1)
+        self.assertEqual(collect(workers=2, cache_path=cache), original)
+        with patch.dict(sys.modules, {"concurrent.futures.process": None}):
+            self.assertEqual(collect(workers=2), original)
+        self.assertNotIn(UNTRUSTED.encode(), cache.read_bytes())
+        self.assertNotIn(b"build a synthetic color picker", cache.read_bytes())
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(cache.stat().st_mode), 0o600)
+        with patch.object(sessions, "_parse", side_effect=AssertionError("unchanged log was read")):
+            self.assertEqual(collect(workers=1, cache_path=cache), original)
+
+        changed = self.home / ".claude/projects/example/example-1.jsonl"
+        write(changed, [claude_user("Read the new synthetic palette."), claude_user("Actually, use orange.")])
+        with patch.object(sessions, "_parse", wraps=sessions._parse) as parse:
+            updated = collect(workers=1, cache_path=cache)
+            self.assertEqual(parse.call_count, 1)
+        self.assertEqual(updated, collect(workers=1))
+        self.assertNotEqual(updated, original)
+
+        changed.unlink()
+        with patch.object(sessions, "_parse", side_effect=AssertionError("unchanged log was read")):
+            reduced = collect(workers=1, cache_path=cache)
+        self.assertEqual(reduced, collect(workers=1))
+        self.assertNotIn(str(changed).encode(), cache.read_bytes())
+
+        cache.write_bytes(cache.read_bytes().replace(b"example-2.jsonl", b"example-x.jsonl"))
+        with patch.object(sessions, "_parse", wraps=sessions._parse) as parse:
+            self.assertEqual(collect(workers=1, cache_path=cache), reduced)
+            self.assertEqual(parse.call_count, 19)
+        with patch.object(sessions, "_parse", side_effect=AssertionError("rebuilt cache was not reused")):
+            self.assertEqual(collect(workers=1, cache_path=cache), reduced)
+
+    def test_cache_reconsiders_timestamps_when_clock_changes(self):
+        path = self.home / ".codex/sessions/timing.jsonl"
+        write(path, [codex_user("Read this synthetic file."),
+                     codex_user("Actually, use another one.", timestamp=NOW + 60)])
+        self.location.parent.mkdir(mode=0o700)
+        cache = self.location.parent / "summaries.cache"
+        for now, end in ((NOW, NOW - 1200), (NOW + 60, NOW + 60), (NOW, NOW - 1200)):
+            rows, stats = sessions.collect(self.home, self.env, now, cache_path=cache)
+            self.assertEqual(rows[0]["end"], end)
+            self.assertEqual((rows, stats), sessions.collect(self.home, self.env, now))
+
+    def test_valid_checksum_does_not_preserve_a_malformed_cache_entry(self):
+        write_sessions(self.home, 2)
+        self.location.parent.mkdir(mode=0o700)
+        cache = self.location.parent / "summaries.cache"
+        expected = sessions.collect(self.home, self.env, NOW, cache_path=cache)
+        for field, value in (("future", "not a timestamp"), ("inline", {}), ("launches", [[[]]])):
+            with self.subTest(field=field):
+                entries = sessions.persona_cache.load(cache)
+                next(iter(entries.values()))[1][field] = value
+                sessions.persona_cache.save(cache, entries)
+                with patch.object(sessions, "_parse", wraps=sessions._parse) as parse:
+                    self.assertEqual(sessions.collect(self.home, self.env, NOW, cache_path=cache), expected)
+                    self.assertEqual(parse.call_count, 2)
+
+    def test_next_cache_run_removes_only_its_abandoned_temporary_files(self):
+        write_sessions(self.home, 2)
+        root = self.location.parent
+        root.mkdir(mode=0o700)
+        cache = root / "summaries.cache"
+        expected = sessions.collect(self.home, self.env, NOW, cache_path=cache)
+        abandoned = root / ".summaries.cache.abandoned.tmp"
+        unrelated = root / "unrelated.tmp"
+        abandoned.write_text("partial synthetic cache")
+        unrelated.write_text("unrelated synthetic data")
+        with patch.object(sessions, "_parse", side_effect=AssertionError("unchanged log was read")):
+            self.assertEqual(sessions.collect(self.home, self.env, NOW, cache_path=cache), expected)
+        self.assertFalse(abandoned.exists())
+        self.assertTrue(unrelated.exists())
+
+    def test_broken_process_pool_warns_once_and_retries_serially(self):
+        write_sessions(self.home, 2)
+        expected = sessions.collect(self.home, self.env, NOW, workers=1)
+        err = io.StringIO()
+        with patch("concurrent.futures.process.ProcessPoolExecutor", side_effect=BrokenProcessPool(UNTRUSTED)):
+            self.assertEqual(sessions.collect(self.home, self.env, NOW, workers=2, err=err), expected)
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
+        self.assertIn("retrying serially", err.getvalue())
+        self.assertNotIn(UNTRUSTED, err.getvalue())
+
+    def test_bookkeeping_keeps_machine_metadata_even_with_escaped_keys(self):
+        path = self.home / ".claude/projects/example/metadata.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"type":"file-history-snapshot","\\u0069sNonInteractive":true}\n'
+                        + json.dumps({"timestamp": NOW, **claude_user("Check the synthetic palette.")}) + "\n")
+        rows, stats = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual((len(rows), stats["machine_started"]), (0, 1))
+
+    def test_orca_dispatch_credits_exact_cross_harness_builds_and_refuses_conflicts(self):
+        root = self.home / "Library" / "Application Support" / "orca"
+        root.mkdir(parents=True)
+        bot = self.home / ".claude/projects/example/bot.jsonl"
+        write(bot, [claude_user("Explain the synthetic color picker.", cwd=str(self.home / ".orca/bots/palette"))])
+        other = bot.with_name("other.jsonl")
+        write(other, [claude_user("Explain the synthetic table.", cwd=str(self.home / ".orca/bots/table"))])
+        worker = self.home / ".codex/sessions/worker.jsonl"
+        write(worker, [{"type": "session_meta", "payload": {"source": "exec", "id": "worker"}},
+                       codex_user("You are a dispatched worker. Change the synthetic picker."),
+                       {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                                                              "input": "*** Add File: palette.py\n+synthetic"}}])
+        sessions_db = root / "agent-session-domain.db"
+        with sqlite3.connect(sessions_db) as database:
+            database.execute("CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)")
+            database.execute("INSERT INTO agent_session_records VALUES (?, ?)", ("orca-invalid", "{synthetic"))
+            for orca_id, provider, native in (("orca-bot", "claude", "bot"), ("orca-other", "claude", "other"),
+                                              ("orca-worker", "codex", "worker")):
+                record = {"providerHandleChain": [{"handle": {"provider": provider, "sessionId": native}}]}
+                database.execute("INSERT INTO agent_session_records VALUES (?, ?)", (orca_id, json.dumps(record)))
+
+        def gains():
+            rows, _ = sessions.collect(self.home, self.env, NOW)
+            return {row["id"]: row["linked_build"] for row in rows if row["builder_gain"]}
+
+        dispatch_db = root / "orchestration.db"
+        self.assertEqual(gains(), {})
+        self.assertFalse(dispatch_db.exists())
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT, "
+                             "dispatched_at TEXT)")
+            stamp = datetime.fromtimestamp(NOW - 1200, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?, ?)", ("orca-worker", "orca-bot", stamp))
+        self.assertEqual(gains(), {"bot": ["orca dispatch"]})
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("UPDATE dispatch_contexts SET dispatched_at = NULL")
+        self.assertEqual(gains(), {"bot": ["orca dispatch"]})
+
+        with sqlite3.connect(sessions_db) as database:
+            database.execute("UPDATE agent_session_records SET record_json = json_insert(record_json, "
+                             "?, json(?)) WHERE session_id = ?",
+                             ("$.providerHandleChain[#]", json.dumps({"handle": {"provider": "claude", "sessionId": "other"}}),
+                              "orca-bot"))
+        self.assertEqual(gains(), {})
+        with sqlite3.connect(sessions_db) as database:
+            database.execute("UPDATE agent_session_records SET record_json = json_remove(record_json, ?) WHERE session_id = ?",
+                             ("$.providerHandleChain[1]", "orca-bot"))
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?, NULL)", ("orca-worker", "orca-other"))
+        self.assertEqual(gains(), {})
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("DROP TABLE dispatch_contexts")
+        self.assertEqual(gains(), {})
+
+    def test_orca_rotated_chat_cannot_steal_older_spawn_credit(self):
+        root = self.home / "Library" / "Application Support" / "orca"
+        root.mkdir(parents=True)
+        base = self.home / ".codex/sessions"
+        bot_cwd = str(self.home / ".orca/bots/palette")
+        write(base / "original-bot.jsonl", [
+            {"type": "session_meta", "payload": {"cwd": bot_cwd}}, codex_user("Ask about the old synthetic palette."),
+            {"type": "response_item", "payload": {"type": "function_call", "name": "spawn_agent", "call_id": "launch"}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "launch",
+                                                   "output": "{\"agent_id\":\"worker\"}"}}], NOW - 1800)
+        write(base / "worker.jsonl", [
+            {"type": "session_meta", "payload": {"source": "exec", "id": "worker"}},
+            codex_user("You are a dispatched worker. Edit the synthetic palette."),
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                                                   "input": "*** Add File: palette.py\n+synthetic"}}], NOW - 1700)
+        write(base / "rotated-bot.jsonl", [{"type": "session_meta", "payload": {"cwd": bot_cwd}},
+                                          codex_user("Ask about a new synthetic color.")], NOW - 1200)
+        with sqlite3.connect(root / "agent-session-domain.db") as database:
+            database.execute("CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)")
+            for owner, native in (("orca-bot", "rotated-bot"), ("orca-worker", "worker")):
+                record = {"providerHandleChain": [{"handle": {"provider": "codex", "threadId": native}}]}
+                database.execute("INSERT INTO agent_session_records VALUES (?, ?)", (owner, json.dumps(record)))
+        dispatch_db = root / "orchestration.db"
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT, "
+                             "dispatched_at TEXT)")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?, NULL)", ("orca-worker", "orca-bot"))
+
+        for when in (NOW - 1800, None, NOW - 900):
+            with self.subTest(when=when):
+                stamp = None if when is None else datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                with sqlite3.connect(dispatch_db) as database:
+                    database.execute("UPDATE dispatch_contexts SET dispatched_at = ?", (stamp,))
+                rows, _ = sessions.collect(self.home, self.env, NOW)
+                self.assertEqual({row["id"]: row["linked_build"] for row in rows},
+                                 {"original-bot": ["spawn result"], "rotated-bot": []})
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("DROP TABLE dispatch_contexts")
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT)")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?)", ("orca-worker", "orca-bot"))
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows},
+                         {"original-bot": ["spawn result"], "rotated-bot": []})
+
     def test_missing_tools_exclude_only_the_builder_axis(self):
         folder = self.home / ".codex/sessions"
         for index, word in enumerate("amber birch coral dune ember fjord gray hazel indigo jade khaki lilac mint navy ochre pink quartz red sand teal".split()):
@@ -319,7 +580,7 @@ class PersonaTest(unittest.TestCase):
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual({sessions.local_label(row) for row in rows}, {"-PCS"})
         self.assertEqual(card.shares(["-PCS", "BD-S", "EPFS"]), [[1, 2], [1, 3], [1, 2], [0, 3]])
-        self.assertIn(persona.NO_BUILD_EVIDENCE.strip(), self.command(stdin="yes\n", terminal=True)[2])
+        self.assertIn(words.NO_BUILD_EVIDENCE, self.command(stdin="yes\n", terminal=True)[2])
 
     def test_recorded_child_edit_links_do_not_turn_children_into_samples(self):
         base = self.home / ".claude/projects/example"
@@ -1050,22 +1311,26 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
         rows, _ = sessions.collect(self.home, self.env, NOW)
         self.assertEqual({row["id"]: sessions.local_label(row)[2] for row in rows}, {"answer": "F", "refusal": "C"})
 
-    def test_svg_dots_and_strengths_match_the_type_at_each_boundary(self):
-        for index, (axis, line) in enumerate(zip(card.AXES, card.REFERENCE_LINES)):
+    def test_svg_dots_and_shares_match_the_type_at_each_boundary(self):
+        for index, (axis, line, sd) in enumerate(zip(card.AXES, card.REFERENCE_LINES, (.98, .37, 1.04, .39))):
             for score in (0, line - 1, line, line + 1, 100):
                 with self.subTest(index=index, score=score):
                     scores = list(card.REFERENCE_LINES)
                     scores[index] = score
                     code = card.type_for(scores)
-                    row = scale_rows(card.svg(code, scores=scores))[index]
+                    row = scale_rows(card.svg(code, scores=scores, method=card.METHOD))[index]
                     mark = float(row.find(f"{SVG_NS}line").get("x1"))
                     dot = float(row.find(f"{SVG_NS}circle").get("cx"))
-                    self.assertEqual(mark, 200)
-                    expected = 114 + 86 * score / line if score < line else 200 + 86 * (score - line) / (100 - line)
-                    self.assertAlmostEqual(dot, expected, places=3)
+                    expected = NormalDist(card.logit(line), sd).cdf(card.logit(score))
+                    self.assertAlmostEqual(mark, 200, places=3)
+                    self.assertAlmostEqual(dot, 114 + 172 * expected, places=3)
                     favored = score >= line
                     self.assertEqual(code[index], axis[0] if favored else axis[2])
-                    self.assertTrue(card.score_display(index, score).startswith(axis[1] if favored else axis[3]))
+                    verdict, caption, reference = [text.text for text in row.findall(f"{SVG_NS}g/{SVG_NS}text")]
+                    self.assertIn(axis[1] if favored else axis[3], verdict)
+                    self.assertIn(f"{score}%", caption)
+                    expected_reference = f"{axis[1]}s: {line}% or more." if index in (0, 2) else f"A typical developer: {line}%."
+                    self.assertEqual(reference, expected_reference)
 
     def test_rounded_session_share_at_a_limit_matches_the_inclusive_side(self):
         for index, limit in enumerate(card.REFERENCE_LINES):
@@ -1075,7 +1340,7 @@ assert list(_codex_actions("exec", malformed)) == [("shell", "git status")]
             self.assertEqual(scores[index], limit)
             code = card.type_for(scores)
             self.assertEqual(code[index], card.AXES[index][0])
-            row = scale_rows(card.svg(code, scores=scores))[index]
+            row = scale_rows(card.svg(code, scores=scores, method=card.METHOD))[index]
             self.assertEqual(row.find(f"{SVG_NS}line").get("x1"), row.find(f"{SVG_NS}circle").get("cx"))
 
     def test_packaged_pngs_match_their_current_types_and_have_no_metadata(self):

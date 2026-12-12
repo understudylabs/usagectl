@@ -5,10 +5,23 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
-from usagectl import persona_card as card, persona_social as social
+from usagectl import persona_card as card, persona_copy as words, persona_social as social
 
 
 class LinksTest(unittest.TestCase):
+    def test_post_text_adds_only_the_tags_supported_by_each_editor(self):
+        instrument = "EPFM"
+        base = social.post_text(instrument)
+        self.assertEqual(social.post_text(instrument, "x"), base + " via @orchestradotai #whatinstrumentareyou")
+        self.assertEqual(social.post_text(instrument, "linkedin"), base + " #whatinstrumentareyou")
+        with patch.object(words, "ORCHESTRA_X_HANDLE", "@Example"), patch.object(words, "SHARE_HASHTAG", "#ExampleTag"):
+            self.assertEqual(social.post_text(instrument, "x"), base + " via @Example #ExampleTag")
+            self.assertEqual(social.post_text(instrument, "linkedin"), base + " #ExampleTag")
+            self.assertEqual(social.post_text(instrument), base)
+        with patch.object(words, "ORCHESTRA_X_HANDLE", ""), patch.object(words, "SHARE_HASHTAG", ""):
+            self.assertEqual(social.post_text(instrument, "x"), base)
+            self.assertEqual(social.post_text(instrument, "linkedin"), base)
+
     def test_public_link_contract_for_every_instrument_and_source(self):
         for code, (instrument, _) in card.TYPES.items():
             for source, expected in social.SOURCES.items():
@@ -16,8 +29,14 @@ class LinksTest(unittest.TestCase):
                 self.assertEqual((url.scheme, url.netloc), ("https", "instruments.orchestra.ai"))
                 self.assertEqual(url.path, "/c")
                 self.assertEqual(parse_qs(url.query), {"i": [social.slug(instrument)],
-                                                      "t": [code], "from": [expected], "m": ["instrument-local-v3"]})
+                                                      "t": [code], "from": [expected], "m": ["instrument-local-v4"]})
                 self.assertEqual(url.fragment, "")
+
+    def test_public_link_keeps_an_explicit_v3_method(self):
+        url = social.share_url("EPFM", "codex", [34, 21, 13, 60], method=card.V3_METHOD)
+        self.assertEqual(parse_qs(urlsplit(url).query)["m"], ["instrument-local-v3"])
+        with self.assertRaises(ValueError):
+            social.share_url("EPFM", "codex", method="unknown")
 
     def test_scores_are_optional_and_strict(self):
         self.assertEqual(parse_qs(urlsplit(social.share_url("BPCM", "local", [0, 100, 35, 8])).query)["s"],
@@ -36,7 +55,7 @@ class LinksTest(unittest.TestCase):
         query = parse_qs(urlsplit(social.editor_url("x", text, link)).query)
         self.assertEqual(query, {"text": [text], "url": [link]})
         self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link)).query),
-                         {"shareActive": ["true"], "text": [text + " " + link]})
+                         {"shareActive": ["true"], "text": [link + "\n\n" + text]})
         self.assertEqual(parse_qs(urlsplit(social.editor_url("linkedin", text, link, linkedin_fallback=True)).query),
                          {"url": [link]})
         self.assertEqual(parse_qs(urlsplit(social.editor_url("x", text)).query), {"text": [text]})
@@ -47,7 +66,7 @@ class LinksTest(unittest.TestCase):
             text = social.post_text(code)
             self.assertEqual(text, f"I'm the {social.EMOJI[code]} {instrument}: {punchline.lower()} Which instrument are you?")
             # UTF-16 units conservatively count our emoji as two; X counts URLs as 23.
-            self.assertLessEqual(len(text.encode("utf-16-le")) // 2 + 1 + 23, 280)
+            self.assertLessEqual(len(social.post_text(code, "x").encode("utf-16-le")) // 2 + 1 + 23, 280)
 
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
@@ -55,7 +74,7 @@ class LinksTest(unittest.TestCase):
         out = io.StringIO()
         social.open_editor("BPCM", "claude", "linkedin", Path("unused.png"), out, linkedin_fallback=True)
         self.assertEqual(run.call_args_list[0].args[0], ["pbcopy"])
-        self.assertEqual(run.call_args_list[0].kwargs["input"].decode(), social.post_text("BPCM"))
+        self.assertEqual(run.call_args_list[0].kwargs["input"].decode(), social.post_text("BPCM", "linkedin"))
         self.assertEqual(run.call_args_list[1].args[0][0], "open")
         self.assertIn("Post editor URL: " + run.call_args_list[1].args[0][1], out.getvalue())
         self.assertIn("nothing has been posted", out.getvalue())
@@ -69,7 +88,8 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(argv[0], "open")
         fields = parse_qs(urlsplit(argv[1]).query)
         self.assertEqual(fields["shareActive"], ["true"])
-        self.assertIn(social.post_text("BPCM"), fields["text"][0])
+        self.assertEqual(fields["text"], [social.share_url("BPCM", "claude") + "\n\n" +
+                                          social.post_text("BPCM") + " #whatinstrumentareyou"])
 
     @patch.object(social.sys, "platform", "darwin")
     @patch.object(social.subprocess, "run")
@@ -90,9 +110,22 @@ class LinksTest(unittest.TestCase):
         link = social.SHARE_BASE + "/tavok"
         social.open_editor("BPCM", "codex", "x", Path(__file__), out, share_link=link)
         self.assertEqual(run.call_args_list[0].args[0][0], "osascript")
-        self.assertEqual(parse_qs(urlsplit(run.call_args_list[1].args[0][1]).query)["url"], [link])
+        fields = parse_qs(urlsplit(run.call_args_list[1].args[0][1]).query)
+        self.assertEqual(fields["url"], [link])
+        self.assertEqual(fields["text"], [social.post_text("BPCM") + " via @orchestradotai #whatinstrumentareyou"])
         self.assertIn("Share link: " + link, out.getvalue())
         self.assertIn("Cmd+V", out.getvalue())
+
+    @patch.object(social.sys, "platform", "darwin")
+    @patch.object(social.subprocess, "run")
+    @patch.object(social, "copy_png", side_effect=OSError("unavailable clipboard"))
+    def test_x_still_opens_the_editor_if_image_copy_fails(self, copy, run):
+        out = io.StringIO()
+        social.open_editor("BPCM", "codex", "x", Path(__file__), out)
+        copy.assert_called_once_with("BPCM")
+        self.assertEqual(run.call_args.args[0][0], "open")
+        self.assertIn(words.PNG_ATTACHMENT.format(path=card.png_path("BPCM")), out.getvalue())
+        self.assertNotIn(words.EDITOR_PNG_COPIED, out.getvalue())
 
     @patch.object(social.sys, "platform", "darwin")
     def test_replaced_or_symlinked_saved_png_is_never_copied(self):

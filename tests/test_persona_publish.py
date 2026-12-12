@@ -12,7 +12,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from tests.test_persona import NOW, Terminal, write_sessions
-from usagectl import __version__, cli, persona, persona_publish as publisher, persona_social as social
+from usagectl import __version__, cli, persona, persona_card as card, persona_copy as words
+from usagectl import persona_publish as publisher, persona_social as social
 
 
 class PublishTest(unittest.TestCase):
@@ -53,7 +54,7 @@ class PublishTest(unittest.TestCase):
     def test_payload_is_only_approved_public_fields(self):
         self.assertEqual(publisher.payload("BPCS", "claude", name="  QA\x00 Name  ", location=" Paris "),
                          {"instrument": "violin", "type": "BPCS", "from": "claude-code",
-                          "method": "instrument-local-v3", "name": "QA Name", "location": "Paris"})
+                          "method": "instrument-local-v4", "name": "QA Name", "location": "Paris"})
         self.assertEqual(publisher.payload("BPCM", "codex", [0, 100, 35, 8])["scores"], [0, 100, 35, 8])
         for value in ("x" * 41, "https://example.com", "www.example.com", "example.com", "<b>Alice</b>"):
             with self.assertRaises(ValueError):
@@ -65,11 +66,14 @@ class PublishTest(unittest.TestCase):
         with patch.object(socket, "socket", side_effect=AssertionError("network")):
             status, preview, error = self.command("persona", "publish", "--name", "QA", "--preview")
             self.assertEqual((status, error), (0, ""))
-            self.assertEqual(json.loads(preview[preview.index("{"):]),
+            fields, consumed = json.JSONDecoder().raw_decode(preview, preview.index("{"))
+            self.assertEqual(fields,
                              {"instrument": "violin", "type": "BPCS", "from": "terminal",
-                              "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "name": "QA", "midturn": 100})
+                              "method": "instrument-local-v4", "scores": [100, 0, 100, 0], "name": "QA", "midturn": 100})
             self.assertIn("sent to https://instruments.orchestra.ai:", preview)
-            self.assertIn("it helps set a future Controller cutoff and is never shown on the card", preview)
+            self.assertEqual(preview[consumed:].strip(),
+                             "Stepped in or typed while the agent worked: 100% of multi-message sessions "
+                             "(stored to set a future line, never shown on your card).")
             self.assertNotIn("delete_token", preview)
             self.assertNotIn("request_id", preview)
             result = self.command("persona", "publish", stdin="yes\n")
@@ -92,7 +96,7 @@ class PublishTest(unittest.TestCase):
         self.assertRegex(token, r"^[A-Za-z0-9._~-]{43,128}$")
         self.assertRegex(body.pop("request_id"), r"^[A-Za-z0-9_-]{22,64}$")
         self.assertEqual(body, {"instrument": "violin", "type": "BPCS", "from": "terminal",
-                                "method": "instrument-local-v3", "scores": [100, 0, 100, 0], "midturn": 100})
+                                "method": "instrument-local-v4", "scores": [100, 0, 100, 0], "midturn": 100})
         self.assertNotIn(token, output + error)
         path = self.home / ".usagectl-persona/published/tavok.json"
         self.assertEqual(json.loads(path.read_text())["delete_token"], token)
@@ -287,6 +291,40 @@ class PublishTest(unittest.TestCase):
             self.assertIn("type does not match its scores", err)
         opener.assert_not_called()
 
+    @patch.object(social, "open_editor", return_value=0)
+    @patch.object(publisher, "build_opener")
+    def test_saved_v3_card_keeps_its_type_lines_and_method(self, opener, editor):
+        path = self.home / ".usagectl-persona/local/card.json"
+        saved = json.loads(path.read_text())
+        saved.update(method=card.V3_METHOD, lines=[55, 25, 35, 55], type="EPCS", seconds=6)
+        saved["shares"][0] = [7, 20]
+        path.write_text(json.dumps(saved))
+
+        status, output, error = self.command("persona", "finish")
+        self.assertEqual((status, error), (0, ""))
+        self.assertIn("EPCS", output)
+        self.assertIn("More of an Explorer than most developers", output)
+        self.assertIn("A typical developer: 55%.", output)
+        self.assertNotIn("in 6 s", output)
+
+        html = self.home / "report.html"
+        self.assertEqual(self.command("persona", "report", "--html", str(html))[0], 0)
+        page = html.read_text()
+        self.assertIn("--line:55%", page)
+        self.assertNotIn("in 6 s", page)
+
+        status, preview, error = self.command("persona", "publish", "--preview")
+        self.assertEqual((status, error), (0, ""))
+        fields, _ = json.JSONDecoder().raw_decode(preview[preview.index("{"):])
+        self.assertEqual((fields["type"], fields["method"], fields["scores"]), ("EPCS", card.V3_METHOD, [35, 0, 100, 0]))
+        self.assertEqual(self.command("persona", "post", "--to", "x")[0], 0)
+        self.assertEqual(editor.call_args.kwargs["method"], card.V3_METHOD)
+
+        saved["lines"] = list(card.REFERENCE_LINES)
+        path.write_text(json.dumps(saved))
+        self.assertEqual(self.command("persona", "finish")[0], 1)
+        opener.assert_not_called()
+
     @patch.object(publisher, "build_opener")
     def test_confirmation_is_bound_to_preview_and_is_one_time(self, opener):
         _, preview, _ = self.command("persona", "publish", "--name", " QA ", "--preview")
@@ -360,9 +398,10 @@ class PublishTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publisher.unpublish({"id": identifier})
 
-    def test_twenty_session_payload_contains_raw_shares_not_strengths(self):
+    def test_twenty_session_payload_contains_raw_shares(self):
         _, preview, _ = self.command("persona", "publish", "--preview")
-        self.assertEqual(json.loads(preview[preview.index("{"):])["scores"], [100, 0, 100, 0])
+        fields, _ = json.JSONDecoder().raw_decode(preview, preview.index("{"))
+        self.assertEqual(fields["scores"], [100, 0, 100, 0])
         self.assertEqual(publisher.payload("BPCM", "local", [70, 20, None, 80])["scores"], [70, 20, None, 80])
 
     def test_midturn_preview_counts_each_multi_message_session_once(self):
@@ -378,9 +417,11 @@ class PublishTest(unittest.TestCase):
                 self.assertEqual(self.command("persona", stdin="yes\n", terminal=True)[0], 0)
                 status, preview, error = self.command("persona", "publish", "--preview")
                 self.assertEqual((status, error), (0, ""))
-                fields = json.loads(preview[preview.index("{"):])
+                fields, consumed = json.JSONDecoder().raw_decode(preview, preview.index("{"))
                 self.assertEqual(fields["midturn"], expected)
                 self.assertEqual(fields["scores"][2], controller)
+                note = words.MIDTURN_UNMEASURABLE if expected is None else words.MIDTURN_NOTE.format(percent=expected)
+                self.assertEqual(preview[consumed:].strip(), note)
 
     def test_saved_card_without_calibration_can_still_be_previewed(self):
         path = self.home / ".usagectl-persona/local/card.json"
@@ -390,6 +431,7 @@ class PublishTest(unittest.TestCase):
         status, preview, error = self.command("persona", "publish", "--preview")
         self.assertEqual((status, error), (0, ""))
         self.assertNotIn("midturn", json.loads(preview[preview.index("{"):]))
+        self.assertNotIn("Stepped in or typed while the agent worked:", preview)
 
     @patch.object(publisher, "build_opener")
     def test_rate_limit_explains_retry_after_without_echoing_server_text(self, opener):
@@ -465,7 +507,7 @@ class PublishTest(unittest.TestCase):
                 self.assertIn("HTTP 200", error)
                 self.assertIn("Your card may already be public", error)
                 self.assertIn("Do not publish it again", error)
-                self.assertIn("uvx usagectl@0.6.0 persona unpublish", error)
+                self.assertIn(f"uvx usagectl@{__version__} persona unpublish", error)
                 self.assertNotIn("Traceback", output + error)
                 self.assertNotIn("private", output + error)
                 self.assertFalse(path.exists())

@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import persona_card as card
+from . import persona_card as card, persona_copy as words
 
 SHARE_BASE = "https://instruments.orchestra.ai"
 EMOJI = {
@@ -22,7 +22,7 @@ SOURCES = {"claude": "claude-code", "codex": "codex", "local": "terminal"}
 
 def publication_id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
-        raise ValueError("Invalid publication ID.")
+        raise ValueError(words.INVALID_PUBLICATION_ID)
     return value
 
 
@@ -30,19 +30,26 @@ def slug(instrument):
     return re.sub(r"[^a-z0-9]+", "-", instrument.lower()).strip("-")
 
 
-def share_url(code, source, scores=None):
-    if code not in card.TYPES or source not in SOURCES:
-        raise ValueError("Unknown Persona instrument or source.")
-    fields = {"i": slug(card.TYPES[code][0]), "t": code, "from": SOURCES[source], "m": card.METHOD}
+def share_url(code, source, scores=None, *, method=card.METHOD):
+    if code not in card.TYPES or source not in SOURCES or method not in card.METHOD_LINES:
+        raise ValueError(words.UNKNOWN_INSTRUMENT)
+    fields = {"i": slug(card.TYPES[code][0]), "t": code, "from": SOURCES[source], "m": method}
     if scores is not None:
         card.validate_scores(scores)
         fields["s"] = ",".join("null" if n is None else str(n) for n in scores)
     return SHARE_BASE + "/c?" + urlencode(fields, safe=",")
 
 
-def post_text(code):
+def post_text(code, destination=None):
     instrument, punchline = card.TYPES[code]
-    return f"I'm the {EMOJI[code]} {instrument}: {punchline.lower()} Which instrument are you?"
+    parts = [words.POST_TEXT.format(emoji=EMOJI[code], instrument=instrument, description=punchline.lower())]
+    handle = words.ORCHESTRA_X_HANDLE
+    hashtag = words.SHARE_HASHTAG
+    if handle and destination == "x":
+        parts.append(words.X_ATTRIBUTION.format(handle=handle.lstrip("@")))
+    if hashtag and destination in ("x", "linkedin"):
+        parts.append(words.HASHTAG.format(tag=hashtag.lstrip("#")))
+    return " ".join(parts)
 
 
 def editor_url(destination, text, link=None, *, linkedin_fallback=False):
@@ -55,13 +62,13 @@ def editor_url(destination, text, link=None, *, linkedin_fallback=False):
         if linkedin_fallback and link:
             return "https://www.linkedin.com/sharing/share-offsite/?" + urlencode({"url": link})
         return "https://www.linkedin.com/feed/?" + urlencode({"shareActive": "true",
-                                                              "text": text + (" " + link if link else "")})
-    raise ValueError("Choose x or linkedin.")
+                                                              "text": (link + "\n\n" if link else "") + text})
+    raise ValueError(words.INVALID_DESTINATION)
 
 
 def copy_png(code):
     if sys.platform != "darwin":
-        raise ValueError("Image clipboard sharing needs macOS; attach the saved PNG yourself.")
+        raise ValueError(words.CLIPBOARD_MAC)
     # The saved result can be replaced or symlinked. Copy only the packaged asset
     # into a new private directory and never read the saved PNG for the clipboard.
     asset = card.png(code)
@@ -77,26 +84,31 @@ def copy_png(code):
 def local_card(code, out):
     if sys.platform == "darwin":
         copy_png(code)
-        out.write("Standard card PNG copied to the clipboard. Press Cmd+V in your editor to attach it.\n")
+        out.write(words.STANDARD_COPIED + "\n")
     else:
-        out.write("Standard PNG for manual attachment: " + str(card.png_path(code)) + "\n")
+        out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code)) + "\n")
 
 
 def open_editor(code, source, destination, png_path, out, *, scores=None, image_only=False, share_link=None,
-                linkedin_fallback=False):
-    text = post_text(code)
+                linkedin_fallback=False, method=card.METHOD):
+    text = post_text(code, None if image_only else destination)
     if image_only:
         local_card(code, out)
-        out.write(text + "\nNo browser opened.\n")
+        out.write(text + "\n" + words.NO_BROWSER + "\n")
         return 0
-    link = None if image_only else share_link or share_url(code, source, scores)
-    attach_image = destination == "x" and sys.platform == "darwin"
-    if attach_image:
-        copy_png(code)
+    link = share_link or share_url(code, source, scores, method=method)
+    attach_image = False
+    if destination == "x" and sys.platform == "darwin":
+        try:
+            copy_png(code)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            pass
+        else:
+            attach_image = True
     elif destination == "linkedin" and linkedin_fallback:
         if sys.platform == "darwin":
             subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
-            out.write("Post text copied to the clipboard; paste it into LinkedIn.\n")
+            out.write(words.LINKEDIN_TEXT_COPIED + "\n")
     url = editor_url(destination, text, link, linkedin_fallback=linkedin_fallback)
     opener = "open" if sys.platform == "darwin" else "xdg-open"
     if sys.platform == "win32":
@@ -105,11 +117,13 @@ def open_editor(code, source, destination, png_path, out, *, scores=None, image_
         subprocess.run([opener, url], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     out.write(text + "\n")
     if link:
-        out.write("Share link: " + link + "\n")
-    out.write("Post editor URL: " + url + "\n")
+        out.write(words.SHARE_LINK.format(url=link) + "\n")
+    out.write(words.EDITOR_URL.format(url=url) + "\n")
     if attach_image:
-        out.write("Card PNG copied to the clipboard. Press Cmd+V in the post editor to attach it.\n")
+        out.write(words.EDITOR_PNG_COPIED + "\n")
     elif destination == "x":
-        out.write("Standard PNG for manual attachment: " + str(card.png_path(code)) + "\n")
-    out.write("Post editor opened. Check that the card is visible before clicking Post yourself; nothing has been posted.\n")
+        out.write(words.PNG_ATTACHMENT.format(path=card.png_path(code)) + "\n")
+    out.write(words.EDITOR_NOTE + "\n")
+    if destination == "linkedin":
+        out.write(words.LINKEDIN_TAG_NOTE + "\n")
     return 0
