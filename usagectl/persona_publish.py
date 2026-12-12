@@ -51,7 +51,8 @@ def payload(code, source, scores=None, name="", location=""):
 def _uncertain(status):
     detail = f"HTTP {status}" if status != "unknown" else "no HTTP response"
     return (f"Could not confirm publication ({detail}). Your card may already be public; do not retry automatically.\n"
-            "Check the card address if you have it, or run `uvx usagectl persona unpublish` later if you have a saved receipt. "
+            "Check the card address if you have it. If you have a saved receipt for that card, "
+            "run `uvx usagectl persona unpublish` later with its publication ID. "
             "No deletion receipt was saved for this attempt.")
 
 
