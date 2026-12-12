@@ -387,6 +387,7 @@ class PersonaTest(unittest.TestCase):
         sessions_db = root / "agent-session-domain.db"
         with sqlite3.connect(sessions_db) as database:
             database.execute("CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)")
+            database.execute("INSERT INTO agent_session_records VALUES (?, ?)", ("orca-invalid", "{synthetic"))
             for orca_id, provider, native in (("orca-bot", "claude", "bot"), ("orca-other", "claude", "other"),
                                               ("orca-worker", "codex", "worker")):
                 record = {"providerHandleChain": [{"handle": {"provider": provider, "sessionId": native}}]}
@@ -400,8 +401,13 @@ class PersonaTest(unittest.TestCase):
         self.assertEqual(gains(), {})
         self.assertFalse(dispatch_db.exists())
         with sqlite3.connect(dispatch_db) as database:
-            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT)")
-            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?)", ("orca-worker", "orca-bot"))
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT, "
+                             "dispatched_at TEXT)")
+            stamp = datetime.fromtimestamp(NOW - 1200, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?, ?)", ("orca-worker", "orca-bot", stamp))
+        self.assertEqual(gains(), {"bot": ["orca dispatch"]})
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("UPDATE dispatch_contexts SET dispatched_at = NULL")
         self.assertEqual(gains(), {"bot": ["orca dispatch"]})
 
         with sqlite3.connect(sessions_db) as database:
@@ -414,11 +420,55 @@ class PersonaTest(unittest.TestCase):
             database.execute("UPDATE agent_session_records SET record_json = json_remove(record_json, ?) WHERE session_id = ?",
                              ("$.providerHandleChain[1]", "orca-bot"))
         with sqlite3.connect(dispatch_db) as database:
-            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?)", ("orca-worker", "orca-other"))
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?, NULL)", ("orca-worker", "orca-other"))
         self.assertEqual(gains(), {})
         with sqlite3.connect(dispatch_db) as database:
             database.execute("DROP TABLE dispatch_contexts")
         self.assertEqual(gains(), {})
+
+    def test_orca_rotated_chat_cannot_steal_older_spawn_credit(self):
+        root = self.home / "Library" / "Application Support" / "orca"
+        root.mkdir(parents=True)
+        base = self.home / ".codex/sessions"
+        bot_cwd = str(self.home / ".orca/bots/palette")
+        write(base / "original-bot.jsonl", [
+            {"type": "session_meta", "payload": {"cwd": bot_cwd}}, codex_user("Ask about the old synthetic palette."),
+            {"type": "response_item", "payload": {"type": "function_call", "name": "spawn_agent", "call_id": "launch"}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "launch",
+                                                   "output": "{\"agent_id\":\"worker\"}"}}], NOW - 1800)
+        write(base / "worker.jsonl", [
+            {"type": "session_meta", "payload": {"source": "exec", "id": "worker"}},
+            codex_user("You are a dispatched worker. Edit the synthetic palette."),
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+                                                   "input": "*** Add File: palette.py\n+synthetic"}}], NOW - 1700)
+        write(base / "rotated-bot.jsonl", [{"type": "session_meta", "payload": {"cwd": bot_cwd}},
+                                          codex_user("Ask about a new synthetic color.")], NOW - 1200)
+        with sqlite3.connect(root / "agent-session-domain.db") as database:
+            database.execute("CREATE TABLE agent_session_records (session_id TEXT, record_json TEXT)")
+            for owner, native in (("orca-bot", "rotated-bot"), ("orca-worker", "worker")):
+                record = {"providerHandleChain": [{"handle": {"provider": "codex", "threadId": native}}]}
+                database.execute("INSERT INTO agent_session_records VALUES (?, ?)", (owner, json.dumps(record)))
+        dispatch_db = root / "orchestration.db"
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT, "
+                             "dispatched_at TEXT)")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?, NULL)", ("orca-worker", "orca-bot"))
+
+        for when in (NOW - 1800, None, NOW - 900):
+            with self.subTest(when=when):
+                stamp = None if when is None else datetime.fromtimestamp(when, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                with sqlite3.connect(dispatch_db) as database:
+                    database.execute("UPDATE dispatch_contexts SET dispatched_at = ?", (stamp,))
+                rows, _ = sessions.collect(self.home, self.env, NOW)
+                self.assertEqual({row["id"]: row["linked_build"] for row in rows},
+                                 {"original-bot": ["spawn result"], "rotated-bot": []})
+        with sqlite3.connect(dispatch_db) as database:
+            database.execute("DROP TABLE dispatch_contexts")
+            database.execute("CREATE TABLE dispatch_contexts (assignee_orca_session_id TEXT, creator_orca_session_id TEXT)")
+            database.execute("INSERT INTO dispatch_contexts VALUES (?, ?)", ("orca-worker", "orca-bot"))
+        rows, _ = sessions.collect(self.home, self.env, NOW)
+        self.assertEqual({row["id"]: row["linked_build"] for row in rows},
+                         {"original-bot": ["spawn result"], "rotated-bot": []})
 
     def test_missing_tools_exclude_only_the_builder_axis(self):
         folder = self.home / ".codex/sessions"

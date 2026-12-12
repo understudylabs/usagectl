@@ -7,6 +7,7 @@ import shlex
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
+from datetime import datetime, timezone
 
 from .traces import sqlite_uri
 
@@ -84,12 +85,34 @@ def prompt_links(text, harness):
     return own, parents, sessions
 
 
-def orca_dispatch_parents(home, session_keys):
+def _dispatch_stamp(value):
+    if isinstance(value, str):
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        try:
+            stamp = datetime.fromisoformat(value)
+            return stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).timestamp()
+        except (ValueError, OverflowError, OSError):
+            pass
+    return None
+
+
+def _in_dispatch_span(stamps, parent, child):
+    start, end = parent["start"], parent["end"]
+    if start is None:
+        return False
+    return any(start <= stamp <= end if stamp is not None else
+               child["start"] is None or start <= child["start"] for stamp in stamps)
+
+
+def orca_dispatch_parents(home, records):
     root = home / "Library" / "Application Support" / "orca"
     try:
         with closing(sqlite3.connect(sqlite_uri(str(root / "orchestration.db")), uri=True, timeout=0.1)) as db:
-            dispatches = db.execute("""
-                SELECT DISTINCT assignee_orca_session_id, creator_orca_session_id
+            columns = {column[1] for column in db.execute("PRAGMA table_info(dispatch_contexts)")}
+            stamp_column = "dispatched_at" if "dispatched_at" in columns else "NULL"
+            dispatches = db.execute(f"""
+                SELECT DISTINCT assignee_orca_session_id, creator_orca_session_id, {stamp_column}
                 FROM dispatch_contexts
                 WHERE assignee_orca_session_id IS NOT NULL AND creator_orca_session_id IS NOT NULL
                       AND assignee_orca_session_id <> creator_orca_session_id
@@ -101,25 +124,27 @@ def orca_dispatch_parents(home, session_keys):
                 SELECT r.session_id, json_extract(h.value, '$.handle.provider'),
                        json_extract(h.value, '$.handle.nativeId'), json_extract(h.value, '$.handle.threadId'),
                        json_extract(h.value, '$.handle.sessionId')
-                FROM agent_session_records r, json_each(r.record_json, '$.providerHandleChain') h
+                FROM agent_session_records r
+                JOIN json_each(CASE WHEN json_valid(r.record_json) THEN r.record_json END, '$.providerHandleChain') h
+                  ON h.type = 'object'
             """).fetchall()
     except (OSError, sqlite3.Error):
         return {}
 
     providers = {"codex": "codex", "claude": "claude_code", "claude_code": "claude_code"}
-    sessions, owners, creators = defaultdict(set), defaultdict(set), defaultdict(set)
+    sessions, owners, creators = defaultdict(set), defaultdict(set), defaultdict(lambda: defaultdict(set))
     for owner, provider, *native_ids in handles:
         harness = providers.get(provider)
         if not harness:
             continue
         for identifier in native_ids:
             key = harness, identifier
-            if isinstance(identifier, str) and key in session_keys:
+            if isinstance(identifier, str) and key in records:
                 sessions[owner].add(key)
                 owners[key].add(owner)
-    for assignee, creator in dispatches:
+    for assignee, creator, stamp in dispatches:
         if isinstance(assignee, str) and isinstance(creator, str):
-            creators[assignee].add(creator)
+            creators[assignee][creator].add(_dispatch_stamp(stamp))
     parents = {}
     for child, child_owners in owners.items():
         if len(child_owners) != 1:
@@ -127,10 +152,10 @@ def orca_dispatch_parents(home, session_keys):
         owner, = child_owners
         if len(creators[owner]) != 1:
             continue
-        creator, = creators[owner]
+        (creator, stamps), = creators[owner].items()
         if len(sessions[creator]) == 1:
             parent, = sessions[creator]
-            if len(owners[parent]) == 1:
+            if len(owners[parent]) == 1 and _in_dispatch_span(stamps, records[parent], records[child]):
                 parents[child] = parent
     return parents
 
