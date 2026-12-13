@@ -32,21 +32,27 @@ DRAWING_SNAPSHOTS = {
 
 
 class PersonaReportTest(unittest.TestCase):
-    def test_plain_text_puts_each_verdict_and_raw_share_above_its_linear_scale(self):
+    def test_plain_text_puts_each_side_and_its_details_above_the_linear_scale(self):
         shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
         output = report.plain("EPFM", shares, method=card.V3_METHOD)
         blocks = output.split("\n\n")[2:6]
         expected = (
-            ("More of an Explorer than most developers", "You changed code in 35% of your sessions with tools (14 of 40).", 7, 11),
-            ("Leaning Pair, close to most developers", "20% of your sessions were a single request handed over (8 of 40).", 4, 5),
-            ("More of a Free spirit than most developers", "You stepped in during 13% of your multi-message sessions (4 of 32).", 3, 7),
-            ("Leaning Marathoner, close to most developers", "60% of your sessions ran long (24 of 40).", 12, 11),
+            ("Explorer", "You changed code in 35% of your sessions with tools (14 of 40).",
+             "Edits and commits; notes and docs alone do not count.", 7, 11),
+            ("Pair", "20% of your sessions were a single request handed over (8 of 40).",
+             "One request handed over, or many turns together.", 4, 5),
+            ("Free spirit", "You stepped in during 13% of your multi-message sessions (4 of 32).",
+             "Stops, refusals and redirections in multi-message sessions.", 3, 7),
+            ("Marathoner", "60% of your sessions ran long (24 of 40).",
+             "At least 10 active minutes or 8 messages from you.", 12, 11),
         )
-        for index, (block, (verdict, sentence, dot, tick)) in enumerate(zip(blocks, expected)):
-            headline, detail, comparison, scale = block.splitlines()
-            self.assertEqual(headline.strip(), verdict)
+        self.assertEqual(len(blocks), len(expected))
+        for index, (block, (side, sentence, explanation, dot, tick)) in enumerate(zip(blocks, expected)):
+            headline, detail, comparison, explained, scale = block.splitlines()
+            self.assertEqual(headline, f"  {side}")
             self.assertEqual(detail, f"    {sentence}")
             self.assertEqual(comparison, f"    A typical developer: {card.METHOD_LINES[card.V3_METHOD][index]}%.")
+            self.assertEqual(explained, f"    {explanation}")
             bar = re.search(r"[─┼●]+", scale)[0]
             self.assertEqual(len(bar), 21)
             self.assertEqual(bar[dot], "●")
@@ -58,8 +64,8 @@ class PersonaReportTest(unittest.TestCase):
 
     def test_plain_text_shows_tick_below_dot_when_both_land_in_the_same_cell(self):
         output = report.plain("BDFM", [[22, 40], [10, 40], [2, 32], [24, 40]], method=card.V3_METHOD)
-        verdict, _, comparison, bar, marker = output.split("\n\n")[2].splitlines()
-        self.assertEqual(verdict.strip(), "Leaning Builder, close to most developers")
+        heading, _, comparison, _, bar, marker = output.split("\n\n")[2].splitlines()
+        self.assertEqual(heading, "  Builder")
         self.assertEqual(comparison, "    A typical developer: 55%.")
         self.assertEqual(re.search(r"[─●]+", bar)[0].index("●"), 11)
         self.assertEqual(bar.index("●"), marker.index("┼"))
@@ -79,31 +85,37 @@ class PersonaReportTest(unittest.TestCase):
     def test_html_uses_raw_positions_and_offers_neutral_wording_for_hand_set_lines(self):
         shares = [[14, 40], [8, 40], [4, 32], [24, 40]]
         page = report.html("EPFM", shares, method=card.V3_METHOD)
-        self.assertIn('<strong>More of an Explorer than most developers</strong>'
+        self.assertIn('<strong>Explorer</strong>'
                       '<p>You changed code in 35% of your sessions with tools (14 of 40). '
-                      '<span class="reference">A typical developer: 55%.</span></p>', page)
-        for sentence in ("20% of your sessions were a single request handed over (8 of 40).",
-                         "You stepped in during 13% of your multi-message sessions (4 of 32).",
-                         "60% of your sessions ran long (24 of 40)."):
-            self.assertIn(f"<p>{sentence} ", page)
+                      '<span class="reference">A typical developer: 55%.</span></p>'
+                      '<p>Edits and commits; notes and docs alone do not count.</p>', page)
+        for share, explanation in zip(("20% of your sessions were a single request handed over (8 of 40).",
+                                       "You stepped in during 13% of your multi-message sessions (4 of 32).",
+                                       "60% of your sessions ran long (24 of 40)."), words.AXIS_EXPLANATIONS[1:]):
+            self.assertIn(f"<p>{share} ", page)
+            self.assertIn(f"</span></p><p>{explanation}</p><div class=\"scale\"", page)
         self.assertNotIn("<small>", page)
         self.assertEqual(re.findall(r'--line:(\d+)%;?', page), ["55", "25", "35", "55"])
         self.assertEqual(re.findall(r'<i style="left:(\d+)%"', page), ["35", "20", "13", "60"])
-        for rendered in (report.html, report.plain):
+        for rendered, explorer, pair in ((report.html, "<strong>Explorer</strong>", "<strong>Pair</strong>"),
+                                         (report.plain, "\n  Explorer\n", "\n  Pair\n")):
             generic = rendered("EPFM", shares, limits=(40, 30, 40, 50))
-            self.assertIn("Leaning Explorer, close to the line", generic)
-            self.assertIn("Pair side of the line", generic)
+            self.assertIn(explorer, generic)
+            self.assertIn(pair, generic)
             self.assertIn("The line: 40%.", generic)
             self.assertNotIn("developer", generic)
 
-    def test_v4_report_positions_are_percentiles_but_only_shares_and_comparisons_are_printed(self):
+    def test_v4_report_positions_are_percentiles_and_headings_match_each_side(self):
         shares = [[15, 40], [8, 40], [4, 32], [24, 40]]
         ascii_report = report.plain("BPCM", shares, method=card.METHOD)
         page = report.html("BPCM", shares, method=card.METHOD)
         scores = [38, 20, 13, 60]
         comparisons = ["Builders: 25% or more.", "A typical developer: 25%.",
                        "Controllers: 10% or more.", "A typical developer: 55%."]
-        expected_verdicts = ["More of a Builder", "More of a Pair", "More of a Controller", "More of a Marathoner"]
+        expected_sides = ["Builder", "Pair", "Controller", "Marathoner"]
+        self.assertEqual([block.splitlines()[0] for block in ascii_report.split("\n\n")[2:6]],
+                         [f"  {side}" for side in expected_sides])
+        self.assertEqual(re.findall(r"<strong>([^<]+)</strong>", page), expected_sides)
         bars = re.findall(r"[─●]{21}", ascii_report)
         svg_dots = re.findall(r'<path d="M([\d.]+) 4h\.01"/>', page)
         self.assertEqual(len(bars), 4)
@@ -118,7 +130,6 @@ class PersonaReportTest(unittest.TestCase):
             for output in (ascii_report, page):
                 self.assertIn(f"{score}%", output)
                 self.assertIn(comparisons[index], output)
-                self.assertIn(f"{expected_verdicts[index]} than most developers", output)
         for output in (ascii_report, re.search(r"<ul>(.*?)</ul>", page)[1]):
             self.assertEqual(re.findall(r"\b(\d+)%", output), ["38", "25", "20", "25", "13", "10", "60", "55"])
 
@@ -154,6 +165,7 @@ class PersonaReportTest(unittest.TestCase):
         shares = [[9, 20], [5, 20], [3, 15], [13, 20]]
         output = report.plain("EDFM", shares).encode("utf-8")
         self.assertEqual(output, report.plain("EDFM", shares).encode("utf-8"))
+        self.assertEqual(report.html("EDFM", shares), report.html("EDFM", shares))
         body, integrity, final = output.rsplit(b"\n", 2)
         self.assertEqual(final, b"")
         digest = sha256(body + b"\n").hexdigest()[:6]
@@ -166,12 +178,13 @@ class PersonaReportTest(unittest.TestCase):
         output = report.plain("BDFM", shares, method=card.METHOD)
         controller = output.split("\n\n")[4]
         self.assertTrue(controller.lstrip().startswith("Not enough to measure."))
+        self.assertIn(words.AXIS_EXPLANATIONS[2], controller)
         self.assertIn("─────────────────────", controller)
         self.assertNotIn("%", controller)
         self.assertNotIn("●", controller)
         html = report.html("BDFM", shares, method=card.METHOD)
         self.assertEqual(html.count('viewBox="0 0 240 8"'), 3)
-        self.assertIn("Not enough to measure.", html)
+        self.assertIn(f"<strong>Not enough to measure.</strong><p>{words.AXIS_EXPLANATIONS[2]}</p>", html)
 
     def test_walkthrough_uses_only_made_up_sessions_and_previews_both_editors(self):
         with patch.object(socket, "socket", side_effect=AssertionError("network")), patch.object(

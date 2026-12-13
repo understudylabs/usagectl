@@ -67,7 +67,7 @@ def validate_scores(scores):
     return scores
 
 
-def _side(index, score, line):
+def axis_side(index, score, line):
     left, right = SCALE_LABELS[index]
     return right if score >= line else left
 
@@ -93,7 +93,7 @@ def axis_position(index, score, method):
 def axis_verdict(index, score, line, method):
     if score is None:
         return words.NOT_MEASURABLE
-    side = _side(index, score, line)
+    side = axis_side(index, score, line)
     percentile = axis_percentile(index, score, method)
     near = abs(score - line) <= 5 if percentile is None else .4 <= percentile <= .6
     if method in METHOD_LINES:

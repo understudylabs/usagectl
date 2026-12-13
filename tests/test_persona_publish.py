@@ -303,7 +303,7 @@ class PublishTest(unittest.TestCase):
         status, output, error = self.command("persona", "finish")
         self.assertEqual((status, error), (0, ""))
         self.assertIn("EPCS", output)
-        self.assertIn("More of an Explorer than most developers", output)
+        self.assertIn("\n  Explorer\n", output)
         self.assertIn("A typical developer: 55%.", output)
         self.assertNotIn("in 6 s", output)
 

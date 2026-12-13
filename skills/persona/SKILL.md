@@ -10,7 +10,7 @@ Run only on the person's request. Substitute `claude` for `AGENT` in Claude
 Code or `codex` in Codex. Both read both log sources. Do not inspect transcripts,
 agent settings, the private SVG or saved JSON yourself.
 
-Say exactly: **Okay, let's do it.** Then run `uvx usagectl@0.8.0 persona --agent AGENT` to score.
+Say exactly: **Okay, let's do it.** Then run `uvx usagectl@0.8.1 persona --agent AGENT` to score.
 
 If `uvx` is missing, ask the person to install `uv`. If the sandbox blocks the
 command, explain why and request tool approval. Do not ask for permission to
@@ -20,7 +20,7 @@ Only if the person asks what Persona reads, run the following and show its
 notice. It neither reads logs nor scores them.
 
 ```sh
-uvx usagectl@0.8.0 persona --agent AGENT notice
+uvx usagectl@0.8.1 persona --agent AGENT notice
 ```
 
 ## Show the result
@@ -40,7 +40,7 @@ run the following (with `AGENT` substituted) to prepare the HTML report:
 ```sh
 temp=$(mktemp "$ORCA_CHAT_SCRATCH_DIR/persona-XXXXXXXXXX") &&
   rm -f "$temp" &&
-  uvx usagectl@0.8.0 persona --agent AGENT report --html "$temp.html" &&
+  uvx usagectl@0.8.1 persona --agent AGENT report --html "$temp.html" &&
   basename "$temp.html"
 ```
 
@@ -49,7 +49,7 @@ bare file name (not a path):
 
 ::orca-visual{file="<file name>" title="Your instrument"}
 
-For another host with a local HTML viewer, run `uvx usagectl@0.8.0 persona --agent AGENT report --html PATH`
+For another host with a local HTML viewer, run `uvx usagectl@0.8.1 persona --agent AGENT report --html PATH`
 with a fresh path for that viewer. Do not upload the HTML to a website.
 
 If the chat cannot show HTML or the export fails, show the PNG from the printed
@@ -86,8 +86,8 @@ Use only the name and optional place they gave, as literal argument values.
 Do not guess them or use the machine's name, account, or location.
 
 ```sh
-uvx usagectl@0.8.0 persona publish --from AGENT --preview
-uvx usagectl@0.8.0 persona publish --from AGENT --name=NAME --location=PLACE --preview
+uvx usagectl@0.8.1 persona publish --from AGENT --preview
+uvx usagectl@0.8.1 persona publish --from AGENT --name=NAME --location=PLACE --preview
 ```
 
 Show the exact outgoing fields and the plain-language explanation under them.
@@ -111,8 +111,8 @@ Open the chosen editor directly with the actual publication ID. On **Skip**,
 stop. Do not ask for a second confirmation or click Post.
 
 ```sh
-uvx usagectl@0.8.0 persona post --from AGENT --to x --published=ID
-uvx usagectl@0.8.0 persona post --from AGENT --to linkedin --published=ID
+uvx usagectl@0.8.1 persona post --from AGENT --to x --published=ID
+uvx usagectl@0.8.1 persona post --from AGENT --to linkedin --published=ID
 ```
 
 The person reviews the editor and clicks Post themselves. If the CLI reports a

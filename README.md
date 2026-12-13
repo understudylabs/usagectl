@@ -162,8 +162,9 @@ card, `uvx usagectl persona post --to x` uses a fallback link.
 Persona never asks for an email address.
 Keep `card.svg` private: its four scales show where your sessions fall and
 the cutoff for each letter.
-The report shows the share of sessions on each scale, the cutoff, and the side
-that determines the type. With no multi-message sessions, Controller is
+Each scale in the report is titled with your side, such as “Builder”, followed
+by your share and session counts, the cutoff, and a short explanation of what
+the scale measures. With no multi-message sessions, Controller is
 “Not enough to measure.” It has no percentage or dot and publishes as null.
 Published shares are rounded to
 whole percentages in Builder, Delegator, Controller, Marathoner order. You can
@@ -880,9 +881,8 @@ above the cutoff counts toward the right-hand side.
 
 In v4 the cutoff is at the centre of the bar. The dot compares your share
 with a fixed reference distribution centred on that cutoff, using the spread
-observed in nine public reference participants. The verdict says “Leaning”
-when your share is close to the line. The report shows your actual
-session share, not the percentile. Builder and Controller cutoffs are
+observed in nine public reference participants. The report prints your actual
+session share. Builder and Controller cutoffs are
 set by judgement; Delegator and Marathoner cutoffs are reference-group medians.
 
 The saved result keeps the session counts and cutoffs used. The public card

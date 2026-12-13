@@ -82,8 +82,9 @@ def axes(shares, limits, method):
     for index, (counts, score, (left, right), limit) in enumerate(zip(
             shares, card.percentages(shares), card.SCALE_LABELS, limits)):
         detail = card.share_detail(index, score, limit, method, counts=counts)
+        heading = words.NOT_MEASURABLE if score is None else card.axis_side(index, score, limit)
         yield (left, right, score, card.axis_position(index, score, method), limit,
-               card.axis_verdict(index, score, limit, method), detail)
+               heading, detail, words.AXIS_EXPLANATIONS[index])
 
 
 def summary(shares):
@@ -102,9 +103,9 @@ def plain(code, shares, *, method=None, limits=None):
     limits = card.reference_lines(method, limits)
     population = method in card.POPULATIONS
     label_width = max(len(left) for left, _ in card.SCALE_LABELS)
-    for left, right, score, position, limit, verdict, detail in axes(shares, limits, method):
-        lines.extend(("", *_wrapped(verdict, 2)))
-        for sentence in detail:
+    for left, right, score, position, limit, heading, detail, explanation in axes(shares, limits, method):
+        lines.extend(("", *_wrapped(heading, 2)))
+        for sentence in (*detail, explanation):
             lines.extend(_wrapped(sentence, 4))
         bar = list("─" * 21)
         tick = None if population else (limit + 2) // 5
@@ -132,7 +133,7 @@ def html(code, shares, *, method=None, limits=None, theme=card.DEFAULT_THEME):
     cards = []
     limits = card.reference_lines(method, limits)
     population = method in card.POPULATIONS
-    for left, right, _, position, limit, verdict, detail in axes(shares, limits, method):
+    for left, right, _, position, limit, heading, detail, explanation in axes(shares, limits, method):
         if population:
             dot = "" if position is None else (
                 '<svg viewBox="0 0 240 8" preserveAspectRatio="none">'
@@ -142,7 +143,8 @@ def html(code, shares, *, method=None, limits=None, theme=card.DEFAULT_THEME):
             dot = "" if position is None else f'<i style="left:{position}%"></i>'
             track = f'<div class="track" style="--line:{limit}%">{dot}</div>'
         sentence = f'<p>{escape(detail[0])} <span class="reference">{escape(detail[1])}</span></p>' if detail else ""
-        cards.append(f'<li><strong>{escape(verdict)}</strong>{sentence}<div class="scale" aria-hidden="true">'
+        cards.append(f'<li><strong>{escape(heading)}</strong>{sentence}<p>{escape(explanation)}</p>'
+                     '<div class="scale" aria-hidden="true">'
                      f'<span>{escape(left)}</span>{track}'
                      f'<span>{escape(right)}</span></div></li>')
     return f'''<!doctype html>
