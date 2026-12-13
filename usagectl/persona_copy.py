@@ -79,6 +79,12 @@ AXIS_SHARES = (
     "You stepped in during {percent}% of your multi-message sessions{sample}.",
     "{percent}% of your sessions ran long{sample}.",
 )
+AXIS_EXPLANATIONS = (
+    "Edits and commits; notes and docs alone do not count.",
+    "One request handed over, or many turns together.",
+    "Stops, refusals and redirections in multi-message sessions.",
+    "At least 10 active minutes or 8 messages from you.",
+)
 AXIS_WITH_TOOLS = " with tools"
 AXIS_COUNT = " ({count} of {total})"
 AXIS_VERDICT = "More of {article} {side} than most developers"
