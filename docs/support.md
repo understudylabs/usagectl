@@ -2,7 +2,7 @@
 
 ## Update or uninstall
 
-The [README](../README.md#install) gives first-time installation commands. A persistent CLI install puts `usagectl` on your PATH, which lets Claude Code find it for the [status line](reports.md#statusline).
+The [README](../README.md#install) gives first-time installation commands. A persistent CLI install puts `usagectl` on your PATH, which lets Claude Code find it for the [status line](commands.md#statusline).
 
 | Install method | Update | Uninstall |
 |---|---|---|

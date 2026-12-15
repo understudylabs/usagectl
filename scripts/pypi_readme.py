@@ -1,10 +1,10 @@
 """Write README.pypi.md, the project description shown on PyPI, from README.md.
 
-PyPI cannot show the README's images: they are relative paths into this
-repository, and PyPI hosts no images. So the PyPI copy is text only:
+PyPI needs absolute URLs for images and links:
 - each screenshot (<picture> of assets/screens/<name>-light.svg) becomes the
   same command's output as a text block, from demo/golden/<name>.txt;
-- the logo, the badges, the section links and the hero GIF are left out;
+- the hero GIF uses an absolute GitHub URL, and the logo, badges and
+  section links are left out;
 - mermaid diagrams are left out; GitHub alerts (> [!TIP]) become plain quotes;
 - repository-relative links point to the files on GitHub's main branch;
 - links to headings in the README become plain text.
@@ -19,6 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "README.pypi.md")
 GITHUB_MAIN = "https://github.com/understudylabs/usagectl/blob/main/"
+HERO_URL = "https://raw.githubusercontent.com/understudylabs/usagectl/main/assets/hero.gif"
 SCREEN = re.compile(r"<picture>.*?assets/screens/([a-z-]+)-light\.svg.*?</picture>", re.S)
 CENTER = re.compile(r'<p align="center">\s*(.*?)\s*</p>\n*', re.S)
 LINK = re.compile(r"\[([^\]]+)\]\((?!https?://)([^)]*)\)")
@@ -29,7 +30,10 @@ def _center(m):
     if "<b>" in body:                  # the tagline: keep it as bold text
         text = re.sub(r"<br>\s*", " ", re.sub(r"</?b>", "", body))
         return "**%s**\n\n" % " ".join(text.split())
-    return ""                          # logo, badges, section links, hero GIF
+    hero = re.search(r'<img\b[^>]*\bsrc="assets/hero\.gif"[^>]*>', body)
+    if hero:
+        return hero.group().replace('src="assets/hero.gif"', 'src="%s"' % HERO_URL) + "\n\n"
+    return ""                          # logo, badges, section links
 
 
 def _screen(m):

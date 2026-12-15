@@ -120,8 +120,10 @@ class DocumentedCommandsTest(unittest.TestCase):
 
     def test_documented_commands_parse(self):
         parser = cli.build_parser()
-        paths = (os.path.join(ROOT, "README.md"), REPORTS)
-        for path in paths:
+        pages = ((os.path.join(ROOT, "README.md"), 6),
+                 (os.path.join(ROOT, "docs", "commands.md"), 12),
+                 (REPORTS, 1))
+        for path, minimum in pages:
             with self.subTest(path=path), open(path, encoding="utf-8") as fh:
                 blocks = re.findall(r"^```(?:sh|bash|shell|console)\n(.*?)^```", fh.read(), re.M | re.S)
                 commands = []
@@ -136,7 +138,7 @@ class DocumentedCommandsTest(unittest.TestCase):
                                 commands.append(words[2:])
                             elif words[:3] in (["uv", "run", "usagectl"], ["python3", "-m", "usagectl"]):
                                 commands.append(words[3:])
-                self.assertGreater(len(commands), 5)
+                self.assertGreaterEqual(len(commands), minimum)
                 for args in commands:
                     if args in (["--help"], ["--version"]):
                         continue

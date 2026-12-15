@@ -4,18 +4,9 @@
 
 usagectl turns local agent logs into reports that show what each pull request cost and how much you spent on cache rebuilds, context and output.
 
-Run `uvx usagectl daily` to see your last seven days. Here are the first three rows from the demo data.
+Run `uvx usagectl daily` to see your last seven days.
 
-```text
-┌────────────┬───────┬────────┬─────────┬─────────┬───────┬────────┬────────────┬──────────────────────────────────────┐
-│ Date       │ Input │ Output │ Cache w │ Cache r │ Total │      $ │            │ Models                               │
-├────────────┼───────┼────────┼─────────┼─────────┼───────┼────────┼────────────┼──────────────────────────────────────┤
-│ 2026-11-28 │   695 │    21k │   1.24M │   1.88M │ 3.14M │  10.72 │ █▋         │ Opus 5.5                             │
-├────────────┼───────┼────────┼─────────┼─────────┼───────┼────────┼────────────┼──────────────────────────────────────┤
-│ 2026-11-29 │   970 │    26k │   1.29M │   2.00M │ 3.32M │  10.99 │ █▊         │ Opus 5.5, Sonnet 5.5                 │
-├────────────┼───────┼────────┼─────────┼─────────┼───────┼────────┼────────────┼──────────────────────────────────────┤
-│ 2026-11-30 │  140k │   513k │   4.56M │    110M │  115M │  64.11 │ ██████████ │ Opus 5.5, Sonnet 5.5, GPT-6.1 Sol, … │
-```
+<img src="https://raw.githubusercontent.com/understudylabs/usagectl/main/assets/hero.gif" alt="usagectl daily, causes and prs --stats in a terminal" width="800">
 
 ## Install
 
@@ -70,6 +61,8 @@ usagectl prs                      # See the cost of each pull request.
 usagectl compare                  # Compare the last seven days with the seven before.
 ```
 
+See [every command with its output](https://github.com/understudylabs/usagectl/blob/main/docs/commands.md).
+
 Dollars come from API list prices and give you a way to track usage on a subscription. See [how pricing works](https://github.com/understudylabs/usagectl/blob/main/docs/methodology.md#pricing).
 
 ## Supported agents
@@ -90,6 +83,7 @@ Reports and Persona scoring run locally. Sharing is opt-in. The [privacy guide](
 
 ## Documentation
 
+- [Commands and example output](https://github.com/understudylabs/usagectl/blob/main/docs/commands.md)
 - [Reports, flags and output formats](https://github.com/understudylabs/usagectl/blob/main/docs/reports.md)
 - [Agent log paths and supported token classes](https://github.com/understudylabs/usagectl/blob/main/docs/agents.md)
 - [Persona scoring, results and sharing](https://github.com/understudylabs/usagectl/blob/main/docs/persona.md)

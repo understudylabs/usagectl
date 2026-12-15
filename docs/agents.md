@@ -1,6 +1,6 @@
 # Agent log paths
 
-usagectl reads 23 agents directly and accepts other sources through [OpenTelemetry](reports.md#otel). This table shows what each source records and the data used to check it.
+usagectl reads 23 agents directly and accepts other sources through [OpenTelemetry](commands.md#otel). This table shows what each source records and the data used to check it.
 
 "Synthetic" means made-up traces in each agent's own format, checked against reference
 counts (`tests/test_oracle_synthetic.py`, runs in CI): the reference snapshot holds no real
@@ -31,7 +31,7 @@ traces of those harnesses.
 | Roo Code | the extension's globalStorage² (`rooveterinaryinc.roo-cline`): `tasks/*/ui_messages.json`, model from `api_conversation_history.json` | input, output, cache read, cache write | synthetic fixtures built from Roo's source⁶ |
 | OpenHands | `~/.openhands/**/<conversation>/base_state.json` and its `events/` | input, output (incl. reasoning), cache read, cache write | synthetic fixtures, and on real conversations the totals equal OpenHands' own ledger⁷ |
 | Zed | `threads/threads.db` in Zed's data folder (read-only) | input, output, cache read, cache write (per thread¹) | synthetic fixtures built from Zed's source⁸ |
-| OpenTelemetry | `~/.usagectl/otel/usage-*.jsonl`, written by `usagectl otel` | as each harness states them (see [OpenTelemetry](reports.md#otel)) | real Claude Code and Codex exports matched their own logs exactly; synthetic for the rest |
+| OpenTelemetry | `~/.usagectl/otel/usage-*.jsonl`, written by `usagectl otel` | as each harness states them (see [OpenTelemetry](commands.md#otel)) | real Claude Code and Codex exports matched their own logs exactly; synthetic for the rest |
 
 You can move a data folder with an environment variable (`CLAUDE_CONFIG_DIR`,
 `CODEX_HOME`, `OPENCODE_DATA_DIR`, `PI_AGENT_DIR`, `GEMINI_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`,
@@ -90,4 +90,4 @@ other tools ship. None of these gets an adapter: usagectl never estimates tokens
 | Windsurf | `~/.codeium/windsurf` (config) | Closed source; Cascade is billed in credits; no documented local token counts. |
 | Junie (JetBrains) | `~/.junie/sessions/*/events.jsonl` | Other tools read token counts from `LlmResponseMetadataEvent.modelUsage`, but Junie is closed source and whether its input count includes cached tokens is not documented. Needs a real sample first ([TODOs](../TODOS.md)). |
 | Auggie (Augment CLI) | `~/.augment/sessions/*.json` | Augment's changelog says session files record per-exchange model ids; other tools read a per-turn `token_usage` there, but Augment does not document its fields. Needs a real sample first ([TODOs](../TODOS.md)). |
-| Mistral Vibe | `~/.vibe/logs/session` | Vibe 2 kept one total per session; Vibe 3 keeps per-call usage only in a recovery journal with no per-call time. Vibe emits OpenTelemetry GenAI spans, so it is read through [`usagectl otel`](reports.md#otel). |
+| Mistral Vibe | `~/.vibe/logs/session` | Vibe 2 kept one total per session; Vibe 3 keeps per-call usage only in a recovery journal with no per-call time. Vibe emits OpenTelemetry GenAI spans, so it is read through [`usagectl otel`](commands.md#otel). |

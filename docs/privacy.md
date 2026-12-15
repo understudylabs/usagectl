@@ -1,7 +1,7 @@
 # Privacy
 
 - **Network.** Reports run offline, and tests verify that they run with networking blocked.
-  The [OpenTelemetry receiver](reports.md#otel) listens on `127.0.0.1` by default
+  The [OpenTelemetry receiver](commands.md#otel) listens on `127.0.0.1` by default
   and keeps usage data. Persona scores sessions locally. Publishing sends the approved
   result and `persona unpublish` contacts the sharing site to remove it. Social sharing
   opens a post editor for you to review.
