@@ -229,7 +229,8 @@ def _pending_publication_path(home, identifier):
 
 
 def _remove_command(identifier):
-    return f"uvx usagectl@{__version__} persona unpublish -- {identifier}"
+    separator = "-- " if identifier.startswith("-") else ""
+    return f"uvx usagectl@{__version__} persona unpublish {separator}{identifier}"
 
 
 def _preview_text(fields):

@@ -103,7 +103,7 @@ class PublishTest(unittest.TestCase):
         status, output, error = self.confirm()
         self.assertEqual((status, error), (0, ""))
         self.assertIn("Published card: https://instruments.orchestra.ai/tavok", output)
-        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish -- tavok", output)
+        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish tavok", output)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
         self.assertEqual(request.full_url, "https://instruments.orchestra.ai/api/publish")
@@ -398,7 +398,7 @@ class PublishTest(unittest.TestCase):
         path, = persona._publication_folder(self.home).glob("*.pending")
         pending = json.loads(path.read_text())
         self.assertNotIn(pending["delete_token"], output + error)
-        self.assertIn(f"persona unpublish -- {pending['request_id']}", error)
+        self.assertIn(persona._remove_command(pending['request_id']), error)
         response.status = 204
         response.geturl.return_value = pending["origin"] + "/api/publish/by-request/" + pending["request_id"]
         self.assertEqual(self.command("persona", "unpublish", "--", pending["request_id"])[0], 0)
@@ -615,7 +615,7 @@ class PublishTest(unittest.TestCase):
             status, output, error = self.command("persona", "unpublish")
         self.assertEqual((status, error), (0, ""))
         self.assertIn("No card was found for the last publication. Nothing else was removed.", output)
-        self.assertIn(f"uvx usagectl@{__version__} persona unpublish -- <id>", output)
+        self.assertIn(f"uvx usagectl@{__version__} persona unpublish <id>", output)
         self.assertEqual([call.args[0].full_url for call in request.call_args_list], [pending_target])
         self.assertFalse(pending.exists())
         self.assertTrue(published.exists())
