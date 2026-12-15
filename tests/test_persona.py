@@ -307,6 +307,23 @@ class PersonaTest(unittest.TestCase):
             send.assert_not_called()
             editor.assert_not_called()
 
+    def test_publish_choice_is_numbered_and_asks_again_when_unclear(self):
+        write_sessions(self.home, 20)
+        with patch.object(publisher, "publish") as send, patch.object(social, "open_editor") as editor:
+            status, out, err = self.command(stdin="Publish\nmaybe\n3\n", terminal=True)
+        self.assertEqual(status, 0)
+        for number, option in enumerate(words.PUBLISH_OPTIONS, 1):
+            self.assertIn(f"  {number}. {option}\n", err)
+        self.assertEqual(err.count("Type 1, 2 or 3: "), 3)
+        self.assertEqual(err.count(words.OPTION_AGAIN), 2)
+        send.assert_not_called()
+        editor.assert_not_called()
+
+    def test_publish_choice_accepts_a_number_or_an_unambiguous_start(self):
+        stdin = Terminal("2\npublish w\nDON'T\n\n")
+        for expected in (1, 1, 2, None):
+            self.assertEqual(persona._choice(stdin, io.StringIO(), "Publish?", words.PUBLISH_OPTIONS), expected)
+
     @unittest.skipIf(os.name == "nt", "requires POSIX file locks")
     def test_busy_run_does_not_read_logs(self):
         with persona._run_lock(self.location), patch.object(sessions, "collect") as collect:

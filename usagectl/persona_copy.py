@@ -33,8 +33,9 @@ CONFIRM_QUESTION = "Publish exactly this?"
 CONFIRM_OPTIONS = ("Publish", "Cancel")
 POST_QUESTION = "Post it?"
 POST_OPTIONS = ("Post on X", "Post on LinkedIn", "Skip")
-OPTION_LIST = "({options})"
-OPTION_SEPARATOR = " / "
+OPTION_LINE = "  {number}. {option}"
+OPTION_PROMPT = "Type {numbers} or {last}: "
+OPTION_AGAIN = "Not one of the options."
 EDITOR_NOTE = "Post editor opened. Check that the card is visible before clicking Post yourself; nothing has been posted."
 HTML_TITLE = "Your instrument"
 

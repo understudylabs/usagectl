@@ -69,13 +69,25 @@ def _choice(stdin, err, question, options, *, note=None, aliases=None):
     if not stdin.isatty():
         err.write(words.NO_PIPED_APPROVAL + "\n")
         return None
-    lines = [question, *([note] if note else []), words.OPTION_LIST.format(options=words.OPTION_SEPARATOR.join(options))]
-    err.write("\n".join(lines) + " ")
-    err.flush()
-    reply = stdin.readline().strip().casefold()
-    if aliases and reply in aliases:
-        return aliases[reply]
-    return next((index for index, option in enumerate(options) if reply in (str(index + 1), option.casefold())), None)
+    lines = [question, *([note] if note else []),
+             *(words.OPTION_LINE.format(number=index + 1, option=option) for index, option in enumerate(options))]
+    prompt = words.OPTION_PROMPT.format(numbers=", ".join(str(n) for n in range(1, len(options))),
+                                        last=len(options))
+    err.write("\n".join(lines) + "\n")
+    while True:
+        err.write(prompt)
+        err.flush()
+        reply = stdin.readline().strip().casefold()
+        if not reply:
+            return None
+        if aliases and reply in aliases:
+            return aliases[reply]
+        matches = [index for index, option in enumerate(options)
+                   if reply == str(index + 1) or option.casefold().startswith(reply)]
+        exact = [index for index in matches if reply in (str(index + 1), options[index].casefold())]
+        if exact or len(matches) == 1:
+            return (exact or matches)[0]
+        err.write(words.OPTION_AGAIN + "\n")
 
 
 def _private_dir(path):
@@ -217,7 +229,8 @@ def _pending_publication_path(home, identifier):
 
 
 def _remove_command(identifier):
-    return f"uvx usagectl@{__version__} persona unpublish -- {identifier}"
+    separator = "-- " if identifier.startswith("-") else ""
+    return f"uvx usagectl@{__version__} persona unpublish {separator}{identifier}"
 
 
 def _preview_text(fields):
@@ -350,20 +363,27 @@ def _post(location, args, out, *, theme=card.DEFAULT_THEME):
                               theme=theme)
 
 
-def _terminal_followup(location, out, err, stdin, *, theme=card.DEFAULT_THEME):
-    code, _, _ = _card_result(location)
-    question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
+def _who(stdin, err, question):
+    """Ask whether to publish anonymously or with a name: (name, place), or None to not publish."""
     choice = _choice(stdin, err, question, words.PUBLISH_OPTIONS, note=words.PUBLISH_NOTE,
                      aliases={"anonymous": 0})
     if choice not in (0, 1):
+        return None
+    if choice == 0:
+        return "", ""
+    err.write(words.PROFILE_QUESTION + " ")
+    err.flush()
+    name, _, place = stdin.readline().strip().partition(",")
+    return (name, place) if name.strip() else None
+
+
+def _terminal_followup(location, out, err, stdin, *, theme=card.DEFAULT_THEME):
+    code, _, _ = _card_result(location)
+    question = words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code)
+    who = _who(stdin, err, question)
+    if who is None:
         return 0
-    name = place = ""
-    if choice == 1:
-        err.write(words.PROFILE_QUESTION + " ")
-        err.flush()
-        name, _, place = stdin.readline().strip().partition(",")
-        if not name.strip():
-            return 0
+    name, place = who
     options = SimpleNamespace(source="local", name=name, location=place, preview=False, confirm=False)
     try:
         identifier = _publish_card(location, options, out, err, stdin)
@@ -457,6 +477,13 @@ def run(args, now, out, err, env, stdin):
             social.local_card(code, out, theme=theme)
             return 0
         if action == "publish":
+            if not (args.name or args.location or args.preview or args.confirm) and stdin.isatty():
+                code, _, _ = _card_result(location)
+                who = _who(stdin, err, words.PUBLISH_RESULT_QUESTION.format(name=card.TYPES[code][0], code=code))
+                if who is None:
+                    out.write(words.PUBLISH_DECLINED + "\n")
+                    return 0
+                args.name, args.location = who
             _publish_card(location, args, out, err, stdin)
             return 0
         if action == "unpublish":

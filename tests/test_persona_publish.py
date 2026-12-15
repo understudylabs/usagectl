@@ -82,12 +82,28 @@ class PublishTest(unittest.TestCase):
         opener.assert_not_called()
 
     @patch.object(publisher, "build_opener")
+    def test_terminal_publish_asks_whether_to_add_a_name(self, opener):
+        self.published_response(opener, "tavok", social.SHARE_BASE + "/tavok")
+        status, output, error = self.command("persona", "publish", stdin="3\n", terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn("Publish your card?", error)
+        self.assertIn("Nothing published", output)
+        opener.assert_not_called()
+        status, output, error = self.command("persona", "publish", stdin="2\nAvery Example, Paris\n1\n",
+                                             terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn(words.PROFILE_QUESTION, error)
+        body = json.loads(opener.return_value.open.call_args.args[0].data)
+        self.assertEqual((body["name"], body["location"]), ("Avery Example", "Paris"))
+        self.assertIn("Published card: https://instruments.orchestra.ai/tavok", output)
+
+    @patch.object(publisher, "build_opener")
     def test_publish_receipt_is_private_and_never_prints_token(self, opener):
         response = self.published_response(opener, "tavok", social.SHARE_BASE + "/tavok")
         status, output, error = self.confirm()
         self.assertEqual((status, error), (0, ""))
         self.assertIn("Published card: https://instruments.orchestra.ai/tavok", output)
-        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish -- tavok", output)
+        self.assertIn(f"Remove it with: uvx usagectl@{__version__} persona unpublish tavok", output)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
         self.assertEqual(request.full_url, "https://instruments.orchestra.ai/api/publish")
@@ -382,7 +398,7 @@ class PublishTest(unittest.TestCase):
         path, = persona._publication_folder(self.home).glob("*.pending")
         pending = json.loads(path.read_text())
         self.assertNotIn(pending["delete_token"], output + error)
-        self.assertIn(f"persona unpublish -- {pending['request_id']}", error)
+        self.assertIn(persona._remove_command(pending['request_id']), error)
         response.status = 204
         response.geturl.return_value = pending["origin"] + "/api/publish/by-request/" + pending["request_id"]
         self.assertEqual(self.command("persona", "unpublish", "--", pending["request_id"])[0], 0)
@@ -599,7 +615,7 @@ class PublishTest(unittest.TestCase):
             status, output, error = self.command("persona", "unpublish")
         self.assertEqual((status, error), (0, ""))
         self.assertIn("No card was found for the last publication. Nothing else was removed.", output)
-        self.assertIn(f"uvx usagectl@{__version__} persona unpublish -- <id>", output)
+        self.assertIn(f"uvx usagectl@{__version__} persona unpublish <id>", output)
         self.assertEqual([call.args[0].full_url for call in request.call_args_list], [pending_target])
         self.assertFalse(pending.exists())
         self.assertTrue(published.exists())
