@@ -82,6 +82,22 @@ class PublishTest(unittest.TestCase):
         opener.assert_not_called()
 
     @patch.object(publisher, "build_opener")
+    def test_terminal_publish_asks_whether_to_add_a_name(self, opener):
+        self.published_response(opener, "tavok", social.SHARE_BASE + "/tavok")
+        status, output, error = self.command("persona", "publish", stdin="3\n", terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn("Publish your card?", error)
+        self.assertIn("Nothing published", output)
+        opener.assert_not_called()
+        status, output, error = self.command("persona", "publish", stdin="2\nAvery Example, Paris\n1\n",
+                                             terminal=True)
+        self.assertEqual(status, 0)
+        self.assertIn(words.PROFILE_QUESTION, error)
+        body = json.loads(opener.return_value.open.call_args.args[0].data)
+        self.assertEqual((body["name"], body["location"]), ("Avery Example", "Paris"))
+        self.assertIn("Published card: https://instruments.orchestra.ai/tavok", output)
+
+    @patch.object(publisher, "build_opener")
     def test_publish_receipt_is_private_and_never_prints_token(self, opener):
         response = self.published_response(opener, "tavok", social.SHARE_BASE + "/tavok")
         status, output, error = self.confirm()
