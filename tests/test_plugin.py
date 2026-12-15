@@ -152,7 +152,7 @@ class SkillTest(unittest.TestCase):
             self.assertLessEqual(len(meta["description"]), 1024)
 
     def test_skill_triggers(self):
-        description = frontmatter(self.paths[0])["description"].lower()
+        description = frontmatter(os.path.join(plugin_dir(), "skills", "usagectl", "SKILL.md"))["description"].lower()
         for phrase in ("limit", "tokens", "money", "change", "pull request", "over time", "cache"):
             self.assertIn(phrase, description)
 
