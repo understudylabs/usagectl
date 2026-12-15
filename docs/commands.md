@@ -12,7 +12,7 @@ usagectl daily
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/daily-dark.svg">
-  <img src="../assets/screens/daily-light.svg" alt="usagectl daily output" width="980">
+  <img src="../assets/screens/daily-light.svg" alt="usagectl daily output" width="600">
 </picture>
 
 <details>
@@ -35,7 +35,7 @@ usagectl weekly --by harness
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/weekly-dark.svg">
-  <img src="../assets/screens/weekly-light.svg" alt="usagectl weekly --by harness output" width="980">
+  <img src="../assets/screens/weekly-light.svg" alt="usagectl weekly --by harness output" width="600">
 </picture>
 
 <details>
@@ -56,7 +56,7 @@ usagectl monthly
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/monthly-dark.svg">
-  <img src="../assets/screens/monthly-light.svg" alt="usagectl monthly output" width="980">
+  <img src="../assets/screens/monthly-light.svg" alt="usagectl monthly output" width="600">
 </picture>
 
 ## `session`
@@ -69,7 +69,7 @@ usagectl session --days 1
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/session-dark.svg">
-  <img src="../assets/screens/session-light.svg" alt="usagectl session output" width="980">
+  <img src="../assets/screens/session-light.svg" alt="usagectl session output" width="600">
 </picture>
 
 <details>
@@ -91,7 +91,7 @@ usagectl blocks --days 1
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/blocks-dark.svg">
-  <img src="../assets/screens/blocks-light.svg" alt="usagectl blocks output" width="980">
+  <img src="../assets/screens/blocks-light.svg" alt="usagectl blocks output" width="600">
 </picture>
 
 <details>
@@ -114,7 +114,7 @@ usagectl causes
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/causes-dark.svg">
-  <img src="../assets/screens/causes-light.svg" alt="usagectl causes output" width="980">
+  <img src="../assets/screens/causes-light.svg" alt="usagectl causes output" width="600">
 </picture>
 
 <details>
@@ -135,7 +135,7 @@ usagectl cache --period total --by harness
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/cache-dark.svg">
-  <img src="../assets/screens/cache-light.svg" alt="usagectl cache output" width="980">
+  <img src="../assets/screens/cache-light.svg" alt="usagectl cache output" width="600">
 </picture>
 
 <details>
@@ -157,7 +157,7 @@ usagectl compare
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/compare-dark.svg">
-  <img src="../assets/screens/compare-light.svg" alt="usagectl compare output" width="980">
+  <img src="../assets/screens/compare-light.svg" alt="usagectl compare output" width="600">
 </picture>
 
 <details>
@@ -178,7 +178,7 @@ usagectl prs
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/prs-dark.svg">
-  <img src="../assets/screens/prs-light.svg" alt="usagectl prs output" width="980">
+  <img src="../assets/screens/prs-light.svg" alt="usagectl prs output" width="600">
 </picture>
 
 <details>
@@ -200,7 +200,7 @@ usagectl prs --stats
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/prs-stats-dark.svg">
-  <img src="../assets/screens/prs-stats-light.svg" alt="usagectl prs --stats output" width="980">
+  <img src="../assets/screens/prs-stats-light.svg" alt="usagectl prs --stats output" width="600">
 </picture>
 
 <details>
@@ -229,7 +229,7 @@ usagectl statusline
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/statusline-dark.svg">
-  <img src="../assets/screens/statusline-light.svg" alt="usagectl statusline in Claude Code" width="769">
+  <img src="../assets/screens/statusline-light.svg" alt="usagectl statusline in Claude Code" width="470">
 </picture>
 
 <details>
@@ -300,7 +300,7 @@ usagectl daily --days 1 --by harness
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/otel-dark.svg">
-  <img src="../assets/screens/otel-light.svg" alt="usagectl otel import, then usagectl daily" width="980">
+  <img src="../assets/screens/otel-light.svg" alt="usagectl otel import, then usagectl daily" width="600">
 </picture>
 
 <details>
