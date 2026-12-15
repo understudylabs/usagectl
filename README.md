@@ -56,7 +56,7 @@ claude plugin update usagectl@understudylabs
 
 ### Skill for Codex and other agents
 
-Install the [usagectl skill](https://github.com/understudylabs/usagectl/blob/main/skills/usagectl/SKILL.md) with the command below. Replace `codex` with your agent’s name, for example `claude-code` to use the skill on its own in Claude Code. The skill uses your installed CLI or falls back to `uvx`.
+Install the [usagectl skill](skills/usagectl/SKILL.md) with the command below. Replace `codex` with your agent’s name, for example `claude-code` to use the skill on its own in Claude Code. The skill uses your installed CLI or falls back to `uvx`.
 
 ```sh
 DISABLE_TELEMETRY=1 npx --yes skills add understudylabs/usagectl --skill usagectl --agent codex --global --yes
@@ -79,15 +79,15 @@ usagectl prs                      # See the cost of each pull request.
 usagectl compare                  # Compare the last seven days with the seven before.
 ```
 
-Dollars come from API list prices and give you a way to track usage on a subscription. See [how pricing works](https://github.com/understudylabs/usagectl/blob/main/docs/methodology.md#pricing).
+Dollars come from API list prices and give you a way to track usage on a subscription. See [how pricing works](docs/methodology.md#pricing).
 
 ## Supported agents
 
-Claude Code, Codex, opencode, pi, Gemini CLI, Antigravity, Amp, Copilot CLI, Droid, Codebuff, Cline, Hermes Agent, Goose, OpenClaw, Kilo Code, Kimi CLI, Qwen Code, Grok Build, ZCode, DeepSeek Harness, Roo Code, OpenHands and Zed. The [agent reference](https://github.com/understudylabs/usagectl/blob/main/docs/agents.md) lists log paths and includes agents that send usage through OpenTelemetry.
+Claude Code, Codex, opencode, pi, Gemini CLI, Antigravity, Amp, Copilot CLI, Droid, Codebuff, Cline, Hermes Agent, Goose, OpenClaw, Kilo Code, Kimi CLI, Qwen Code, Grok Build, ZCode, DeepSeek Harness, Roo Code, OpenHands and Zed. The [agent reference](docs/agents.md) lists log paths and includes agents that send usage through OpenTelemetry.
 
 ## Persona
 
-Persona gives you one of 16 instruments based on how you build or explore, delegate, steer a session and work in short or long stretches. It scores your Claude Code and Codex sessions on your machine. The [Persona guide](https://github.com/understudylabs/usagectl/blob/main/docs/persona.md) covers the scores, the skill and sharing a card.
+Persona gives you one of 16 instruments based on how you build or explore, delegate, steer a session and work in short or long stretches. It scores your Claude Code and Codex sessions on your machine. The [Persona guide](docs/persona.md) covers the scores, the skill and sharing a card.
 
 ```sh
 uvx usagectl persona
@@ -95,17 +95,17 @@ uvx usagectl persona
 
 ## Privacy
 
-Reports and Persona scoring run locally. Sharing is opt-in. The [privacy guide](https://github.com/understudylabs/usagectl/blob/main/docs/privacy.md) explains what publication sends and what appears in chat when you use the Persona skill.
+Reports and Persona scoring run locally. Sharing is opt-in. The [privacy guide](docs/privacy.md) explains what publication sends and what appears in chat when you use the Persona skill.
 
 ## Documentation
 
-- [Reports, flags and output formats](https://github.com/understudylabs/usagectl/blob/main/docs/reports.md)
-- [Agent log paths and supported token classes](https://github.com/understudylabs/usagectl/blob/main/docs/agents.md)
-- [Persona scoring, results and sharing](https://github.com/understudylabs/usagectl/blob/main/docs/persona.md)
-- [Pricing, causes and accuracy](https://github.com/understudylabs/usagectl/blob/main/docs/methodology.md)
-- [Privacy and local data](https://github.com/understudylabs/usagectl/blob/main/docs/privacy.md)
-- [Install, troubleshooting and contributing](https://github.com/understudylabs/usagectl/blob/main/docs/support.md)
+- [Reports, flags and output formats](docs/reports.md)
+- [Agent log paths and supported token classes](docs/agents.md)
+- [Persona scoring, results and sharing](docs/persona.md)
+- [Pricing, causes and accuracy](docs/methodology.md)
+- [Privacy and local data](docs/privacy.md)
+- [Install, troubleshooting and contributing](docs/support.md)
 
 ## License
 
-usagectl is available under the [MIT License](https://github.com/understudylabs/usagectl/blob/main/LICENSE).
+usagectl is available under the [MIT License](LICENSE).

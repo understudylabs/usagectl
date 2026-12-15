@@ -19,6 +19,13 @@ class PypiReadmeTest(unittest.TestCase):
         with open(pypi_readme.OUT, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), self.text, "run python3 scripts/pypi_readme.py")
 
+    def test_repository_links_keep_their_destinations(self):
+        source = "[Pricing](docs/methodology.md#pricing) and [License](LICENSE)"
+        expected = ("# usagectl\n\n"
+                    "[Pricing](https://github.com/understudylabs/usagectl/blob/main/docs/methodology.md#pricing)"
+                    " and [License](https://github.com/understudylabs/usagectl/blob/main/LICENSE)")
+        self.assertEqual(pypi_readme.build(source), expected)
+
     def test_no_image_or_link_pypi_cannot_serve(self):
         for bad in ("<img", "<picture", "<source", "![", "```mermaid", "[!TIP]", "[!NOTE]"):
             self.assertNotIn(bad, self.text)
