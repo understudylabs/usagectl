@@ -25,9 +25,12 @@ class PypiReadmeTest(unittest.TestCase):
         for target in re.findall(r"\]\(([^)]*)\)", self.text) + re.findall(r'href="([^"]*)"', self.text):
             self.assertRegex(target, r"^https?://", target)
 
-    def test_screenshots_become_their_output(self):
-        with open(os.path.join(ROOT, "demo", "golden", "causes.txt"), encoding="utf-8") as fh:
-            self.assertIn(fh.read().rstrip("\n"), self.text)
+    def test_terminal_example_matches_the_daily_golden(self):
+        with open(os.path.join(ROOT, "demo", "golden", "daily.txt"), encoding="utf-8") as fh:
+            table = fh.read().split("\n┌", 1)[1]
+        # Include the header and the first three dates, without the rest of the table.
+        excerpt = "\n".join(("┌" + table).splitlines()[:8])
+        self.assertEqual(re.findall(r"```text\n(.*?)\n```", self.text, re.S), [excerpt])
 
     def test_pyproject_uses_it(self):
         with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as fh:

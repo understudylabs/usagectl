@@ -1,6 +1,5 @@
-"""The README never shows stale output: regenerate the demo data, rerun every
-README command on it and compare with demo/golden/. Also checks that every
-`usagectl` / `python3 -m usagectl` line in the README still parses."""
+"""Regenerate the demo output and compare with demo/golden/. Check that
+the usage examples in the README and report reference still parse."""
 import os
 import re
 import shlex
@@ -9,6 +8,7 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPORTS = os.path.join(ROOT, "docs", "reports.md")
 sys.path.insert(0, ROOT)
 
 from demo import goldens  # noqa: E402
@@ -79,12 +79,12 @@ class DemoGoldenTest(unittest.TestCase):
                 self.assertNotIn("/Users/", text, name)
 
 
-class ReadmeCommandsTest(unittest.TestCase):
+class DocumentedCommandsTest(unittest.TestCase):
     def test_json_excerpt_matches_golden(self):
         import json
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
-            readme = fh.read()
-        excerpt = json.loads(re.search(r"```json\n(.*?)```", readme, re.S).group(1))
+        with open(REPORTS, encoding="utf-8") as fh:
+            reports = fh.read()
+        excerpt = json.loads(re.search(r"```json\n(.*?)```", reports, re.S).group(1))
         with open(os.path.join(goldens.GOLDEN, "daily.json"), encoding="utf-8") as fh:
             full = json.load(fh)
         for key in ("schema", "window", "unit"):
@@ -94,10 +94,10 @@ class ReadmeCommandsTest(unittest.TestCase):
         for key, value in ex.items():
             self.assertEqual(value, fr[key], key)
 
-    def test_readme_flags_table_matches_the_parser(self):
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
-            readme = fh.read()
-        table = readme[readme.index("| Flag | Reports | |"):]
+    def test_report_flags_table_matches_the_parser(self):
+        with open(REPORTS, encoding="utf-8") as fh:
+            reports_doc = fh.read()
+        table = reports_doc[reports_doc.index("| Flag | Reports | |"):]
         table = table[:table.index("\n\n")]
         parser = cli.build_parser()
         sub = [a for a in parser._actions if a.dest == "command"][0].choices
@@ -118,32 +118,33 @@ class ReadmeCommandsTest(unittest.TestCase):
             rows += 1
         self.assertGreaterEqual(rows, 10)
 
-    def test_every_readme_command_parses(self):
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
-            readme = fh.read()
-        lines, lang = [], None
-        for raw in readme.replace("\\\n", " ").splitlines():
-            if raw.startswith("```"):
-                lang = None if lang is not None else (raw[3:].strip() or "plain")
-                continue
-            if lang not in ("sh", "bash", "shell", "console"):
-                continue
-            for part in raw.split("#")[0].split(" | ")[0].split(" > ")[0].split("&&"):
-                # "usagectl ARGS", "python3 -m usagectl ARGS", or uvx/pipx "... usagectl ARGS"
-                m = re.search(r"(?:^|\s)(?:usagectl|-m usagectl)((?:\s+[^\s]+)*)\s*$", part.strip())
-                if m and not part.strip().startswith(("pipx", "pip ", "uv tool ", "git ", "cd ")):
-                    lines.append(m.group(1).strip())
-        self.assertGreater(len(lines), 5)
+    def test_documented_commands_parse(self):
         parser = cli.build_parser()
-        for args in lines:
-            words = shlex.split(args)
-            if words in (["--help"], ["--version"]):
-                continue
-            try:
-                ns = parser.parse_args(words)
-            except SystemExit:
-                self.fail("README command does not parse: usagectl %s" % args)
-            self.assertIsNotNone(ns.command, args)
+        paths = (os.path.join(ROOT, "README.md"), REPORTS)
+        for path in paths:
+            with self.subTest(path=path), open(path, encoding="utf-8") as fh:
+                blocks = re.findall(r"^```(?:sh|bash|shell|console)\n(.*?)^```", fh.read(), re.M | re.S)
+                commands = []
+                for block in blocks:
+                    for line in block.replace("\\\n", " ").splitlines():
+                        parts = re.split(r" \| | && ", line)
+                        for part in parts:
+                            words = shlex.split(part.split(" > ", 1)[0], comments=True)
+                            if words[:1] == ["usagectl"]:
+                                commands.append(words[1:])
+                            elif words[:2] == ["uvx", "usagectl"]:
+                                commands.append(words[2:])
+                            elif words[:3] in (["uv", "run", "usagectl"], ["python3", "-m", "usagectl"]):
+                                commands.append(words[3:])
+                self.assertGreater(len(commands), 5)
+                for args in commands:
+                    if args in (["--help"], ["--version"]):
+                        continue
+                    try:
+                        ns = parser.parse_args(args)
+                    except SystemExit:
+                        self.fail("Documented command does not parse: usagectl %s" % shlex.join(args))
+                    self.assertIsNotNone(ns.command, args)
 
 
 if __name__ == "__main__":
