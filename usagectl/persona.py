@@ -69,13 +69,25 @@ def _choice(stdin, err, question, options, *, note=None, aliases=None):
     if not stdin.isatty():
         err.write(words.NO_PIPED_APPROVAL + "\n")
         return None
-    lines = [question, *([note] if note else []), words.OPTION_LIST.format(options=words.OPTION_SEPARATOR.join(options))]
-    err.write("\n".join(lines) + " ")
-    err.flush()
-    reply = stdin.readline().strip().casefold()
-    if aliases and reply in aliases:
-        return aliases[reply]
-    return next((index for index, option in enumerate(options) if reply in (str(index + 1), option.casefold())), None)
+    lines = [question, *([note] if note else []),
+             *(words.OPTION_LINE.format(number=index + 1, option=option) for index, option in enumerate(options))]
+    prompt = words.OPTION_PROMPT.format(numbers=", ".join(str(n) for n in range(1, len(options))),
+                                        last=len(options))
+    err.write("\n".join(lines) + "\n")
+    while True:
+        err.write(prompt)
+        err.flush()
+        reply = stdin.readline().strip().casefold()
+        if not reply:
+            return None
+        if aliases and reply in aliases:
+            return aliases[reply]
+        matches = [index for index, option in enumerate(options)
+                   if reply == str(index + 1) or option.casefold().startswith(reply)]
+        exact = [index for index in matches if reply in (str(index + 1), options[index].casefold())]
+        if exact or len(matches) == 1:
+            return (exact or matches)[0]
+        err.write(words.OPTION_AGAIN + "\n")
 
 
 def _private_dir(path):
