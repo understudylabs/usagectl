@@ -230,7 +230,7 @@ class PersonaReportTest(unittest.TestCase):
         emphasized = re.findall(r"\*\*([^*]+)\*\*", skill)
         for text in (words.START, words.PUBLISH_NOTE, words.PUBLISH_QUESTION, words.PUBLISH_INVITATION,
                      words.PUBLISH_RESULT_QUESTION, words.PROFILE_QUESTION,
-                     words.CONFIRM_QUESTION, words.POST_QUESTION, words.LINKEDIN_TAG_NOTE,
+                     words.CONFIRM_QUESTION, words.POST_QUESTION,
                      *words.PUBLISH_OPTIONS, *words.CONFIRM_OPTIONS, *words.POST_OPTIONS):
             self.assertIn(text, emphasized)
         self.assertIn("Do not call a question tool in that turn.", skill)

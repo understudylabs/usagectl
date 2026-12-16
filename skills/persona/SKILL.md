@@ -119,4 +119,3 @@ The person reviews the editor and clicks Post themselves. If the CLI reports a
 successful PNG copy, tell the person to press Cmd+V to attach it in the
 editor if necessary. Otherwise show any printed standard PNG path for manual
 attachment. Do not claim the post or its preview is already visible.
-For LinkedIn, say: **You can tag Orchestra in the LinkedIn editor if you like.**
