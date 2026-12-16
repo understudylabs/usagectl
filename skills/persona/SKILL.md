@@ -100,10 +100,13 @@ command with `--confirm RECEIPT` in place of `--preview`,
 using the actual receipt. If fields change or the receipt expires, preview
 again and ask again. For a rate limit, retry only when the person asks, with
 the same receipt and fields while it is still valid. If the CLI cannot confirm
-publication, do not publish again; show the printed removal instructions.
+publication, do not publish again; show the printed `persona unpublish` command,
+which holds no token.
 Never open private publication receipts or read or send their deletion tokens.
 
-Show the `Published card:` link and the removal command. Then ask exactly:
+Show the `Published card:` link and the removal command,
+`uvx usagectl@0.8.2 persona unpublish ID`. The command holds no token: the CLI
+reads the deletion token from the local receipt itself. Then ask exactly:
 **Post it?** Offer **Post on X**, **Post on LinkedIn**, and **Skip**.
 In a final-reply-only chat, put the link and options in the final reply so the
 person can see the link before choosing.
